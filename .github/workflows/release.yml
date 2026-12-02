@@ -14,6 +14,7 @@ permissions: {}
 
 jobs:
   select:
+    if: github.repository == 'thomasfosterau/effect-wikimedia' && github.actor != 'dependabot[bot]'
     name: Select mode
     runs-on: ubuntu-latest
     timeout-minutes: 10
