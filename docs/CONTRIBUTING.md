@@ -39,7 +39,7 @@ Every external version lives in the `pnpm-workspace.yaml` catalog; never edit on
 
 ## Before pushing
 
-Run `vp run ci`. CI ([ci.yml](../.github/workflows/ci.yml)) runs it on Node `lts` and `latest` with no secrets. Workflows pin actions by exact tag, locked to commits by `.github/workflows/actions.lock`: run `gh actions-lock` after changing a `uses:`. `uvx zizmor --offline .github` audits the workflows.
+Run `vp run ci`. CI ([ci.yml](../.github/workflows/ci.yml)) runs it on Node `lts` and `latest` with no secrets. Workflows pin each action to a full commit SHA with its version in a comment (`uses: actions/checkout@<sha> # v7.0.1`); Dependabot updates both. `uvx zizmor --offline .github` audits the workflows.
 
 ## Dependencies
 
