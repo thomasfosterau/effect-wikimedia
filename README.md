@@ -31,14 +31,14 @@ Every namespace is exported from the package root and from its own subpath (`@th
 | Namespace        | For                                                                                                           |
 | ---------------- | ------------------------------------------------------------------------------------------------------------- |
 | `Core`           | The shared client (`WikimediaClient`), host validation, errors, the User-Agent and the `maxlag` retry policy. |
-| `Action`         | The Action API (`/w/api.php`): wikitext, page metadata, search, parse, a wiki's text settings.                |
+| `Action`         | The Action API (`/w/api.php`): wikitext, page metadata, search, parse, text settings, a page's item and lead. |
 | `Rest`           | The REST API and Parsoid (`/w/rest.php/v1`): page and revision metadata, rendered HTML.                       |
 | `Commons`        | Commons file URLs and file info.                                                                              |
 | `Wikidata`       | The typed Wikidata item model, `wbgetentities` and `wbsearchentities`.                                        |
 | `Sparql`         | Wikidata Query Service (SPARQL) queries with typed result terms.                                              |
 | `Wikitext`       | A pure wikitext parser with a lossless serializer, queries, and views (sections, infoboxes, tables, …).       |
 | `Dumps`          | Wikidata JSON and MediaWiki XML dumps as constant-memory `Stream`s, multistream random access and workers.    |
-| `Reconciliation` | Match a label or identifier to Wikidata items, and pull their facts.                                          |
+| `Reconciliation` | Match a label, identifier or article to Wikidata items, classify them, and pull their facts.                  |
 
 ## More
 

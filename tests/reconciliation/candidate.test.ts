@@ -397,3 +397,65 @@ describe("non-string wire values never reach the validators", () => {
     expect(hit?.label).toEqual(Option.none());
   });
 });
+
+/** {@link Reconciliation.parseArticleReference}'s result, or `null`. */
+const parse = (raw: string, host?: string) =>
+  Option.getOrNull(Reconciliation.parseArticleReference(raw, host));
+
+describe("parseArticleReference", () => {
+  it("reads the host and title of a wiki URL, decoding escapes and dropping the fragment", () => {
+    expect(parse("https://de.wikipedia.org/wiki/K%C3%B6ln#Geschichte")).toEqual({
+      host: "de.wikipedia.org",
+      title: "Köln",
+    });
+  });
+
+  it("accepts a mobile host, a missing scheme and the index.php form", () => {
+    expect(parse("https://en.m.wikipedia.org/wiki/Douglas_Adams")).toEqual({
+      host: "en.wikipedia.org",
+      title: "Douglas Adams",
+    });
+    expect(parse("en.wikipedia.org/wiki/Douglas_Adams")).toEqual({
+      host: "en.wikipedia.org",
+      title: "Douglas Adams",
+    });
+    expect(parse("https://en.wikipedia.org/w/index.php?title=Douglas_Adams&oldid=1")).toEqual({
+      host: "en.wikipedia.org",
+      title: "Douglas Adams",
+    });
+  });
+
+  it("treats anything else as a title on the given host, English Wikipedia by default", () => {
+    expect(parse(" Douglas  Adams ")).toEqual({ host: "en.wikipedia.org", title: "Douglas Adams" });
+    expect(parse("Paris", "FR.wikipedia.org")).toEqual({
+      host: "fr.wikipedia.org",
+      title: "Paris",
+    });
+  });
+
+  it("rejects a non-Wikimedia host, a URL that names no page, and an invalid title", () => {
+    expect(parse("https://example.org/wiki/Paris")).toBeNull();
+    expect(parse("https://en.wikipedia.org/")).toBeNull();
+    expect(parse("https://en.wikipedia.org/wiki/%E0%A4%A")).toBeNull();
+    expect(parse("Foo|Bar")).toBeNull();
+    expect(parse("Paris", "example.org")).toBeNull();
+  });
+});
+
+describe("normaliseLanguageCode", () => {
+  it("accepts and lower-cases Wikimedia language codes", () => {
+    expect(
+      Arr.map(["en", " pt-BR ", "zh-hant", "be-tarask"], (code) =>
+        Option.getOrNull(Reconciliation.normaliseLanguageCode(code)),
+      ),
+    ).toEqual(["en", "pt-br", "zh-hant", "be-tarask"]);
+  });
+
+  it("rejects anything that could add a second language or clause", () => {
+    expect(
+      Arr.map(["", "e", "en|fr", "en fr", "english"], (code) =>
+        Option.getOrNull(Reconciliation.normaliseLanguageCode(code)),
+      ),
+    ).toEqual([null, null, null, null, null]);
+  });
+});

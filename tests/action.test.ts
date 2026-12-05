@@ -771,3 +771,99 @@ layer(Core.wikimediaLayer)("Action.getSiteTextConfig", (it) => {
       }),
   );
 });
+
+/** An `ArticleResponse` with one page titled `X` carrying `fields`. */
+const page = (fields: {
+  readonly missing?: string;
+  readonly pageid?: number;
+  readonly pageprops?: { readonly wikibase_item: string };
+  readonly extract?: string;
+}) => ({ query: { pages: { "1": { title: "X", ...fields } } } });
+
+layer(Core.wikimediaLayer)("Action.getWikibaseItem", (it) => {
+  it.effect("follows a redirect and returns the target page's item", () =>
+    Effect.gen(function* () {
+      const { urls, provideFetch } = stubRouter({
+        "prop=pageprops": {
+          status: 200,
+          body: {
+            query: {
+              redirects: [{ from: "UK", to: "United Kingdom" }],
+              pages: {
+                "31717": {
+                  pageid: 31717,
+                  title: "United Kingdom",
+                  pageprops: { wikibase_item: "q145" },
+                },
+              },
+            },
+          },
+        },
+      });
+      const link = yield* Action.getWikibaseItem("en.wikipedia.org", "UK").pipe(provideFetch);
+      expect(link).toEqual(
+        Option.some({ pageId: Option.some(31717), title: "United Kingdom", itemId: "Q145" }),
+      );
+      expect(urls[0]).toContain("redirects=1");
+    }),
+  );
+
+  it("is None for a missing page, a page with no item, or a malformed item id", () => {
+    expect(Action.normaliseWikibaseItem(page({ missing: "" }), "X")).toEqual(Option.none());
+    expect(Action.normaliseWikibaseItem(page({ pageid: 1 }), "X")).toEqual(Option.none());
+    expect(
+      Action.normaliseWikibaseItem(page({ pageprops: { wikibase_item: "Q1|Q2" } }), "X"),
+    ).toEqual(Option.none());
+  });
+});
+
+layer(Core.wikimediaLayer)("Action.getLeadExtract", (it) => {
+  it.effect("returns the trimmed plain-text lead with its URL, revision and item", () =>
+    Effect.gen(function* () {
+      const { urls, provideFetch } = stubRouter({
+        "prop=extracts": {
+          status: 200,
+          body: {
+            query: {
+              pages: {
+                "8091": {
+                  pageid: 8091,
+                  title: "Douglas Adams",
+                  lastrevid: 1234567,
+                  fullurl: "https://en.wikipedia.org/wiki/Douglas_Adams",
+                  extract: "  Douglas Noel Adams was an English author.\n",
+                },
+              },
+            },
+          },
+        },
+      });
+      const lead = yield* Action.getLeadExtract("en.wikipedia.org", "Douglas Adams").pipe(
+        provideFetch,
+      );
+      expect(lead).toEqual(
+        Option.some({
+          pageId: Option.some(8091),
+          title: "Douglas Adams",
+          text: "Douglas Noel Adams was an English author.",
+          revisionId: Option.some(1234567),
+          url: Option.some("https://en.wikipedia.org/wiki/Douglas_Adams"),
+          itemId: Option.none(),
+        }),
+      );
+      expect(urls[0]).toContain("exintro=1");
+      expect(urls[0]).toContain("explaintext=1");
+    }),
+  );
+
+  it("is None for a blank extract, and caps a long one", () => {
+    expect(Action.normaliseLeadExtract(page({ extract: " \n " }), "X")).toEqual(Option.none());
+    const long = Action.normaliseLeadExtract(
+      page({ extract: "a".repeat(Action.MAX_EXTRACT_LENGTH + 5) }),
+      "X",
+    );
+    expect(Option.map(long, (lead) => lead.text.length)).toEqual(
+      Option.some(Action.MAX_EXTRACT_LENGTH),
+    );
+  });
+});

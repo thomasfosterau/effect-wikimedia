@@ -210,10 +210,11 @@ export const getWikitext = Effect.fn("Action.getWikitext")(function* (
 
 // ── Page metadata (action=query&prop=info) ───────────────────────────────
 
-const MetadataPage = Schema.Struct({
+/** The identity fields and flags of a `prop=…` page entry. */
+const pageEntryFields = {
   /** The page ID; absent for a missing, invalid or special title. */
   pageid: lenientField(Schema.Int),
-  /** The page title, in prefixed display form. */
+  /** The page title, in prefixed display form; the target's when a redirect was followed. */
   title: lenientField(Schema.String),
   /** Present (as `""`) when the page does not exist. */
   missing: Schema.optional(Schema.Unknown),
@@ -221,6 +222,10 @@ const MetadataPage = Schema.Struct({
   invalid: Schema.optional(Schema.Unknown),
   /** Present (as `""`) for a `Special:` or `Media:` title, which names no stored page. */
   special: Schema.optional(Schema.Unknown),
+};
+
+const MetadataPage = Schema.Struct({
+  ...pageEntryFields,
   /** The page's content model. */
   contentmodel: lenientField(Schema.String),
   /** MediaWiki's code for the page's content language. */
@@ -339,12 +344,7 @@ export function normalisePageMetadata(
   response: PageMetadataResponse,
   title: string,
 ): Option.Option<PageMetadata> {
-  const pages = R.values(response.query?.pages ?? {});
-  const page = pages.find(
-    (p) => p.missing === undefined && p.invalid === undefined && p.special === undefined,
-  );
-  if (page === undefined) return Option.none();
-  return Option.some({
+  return Option.map(storedPage(response.query?.pages), (page): PageMetadata => ({
     pageId: toNonNegativeInt(page.pageid),
     title: Option.getOrElse(sanitiseText(page.title), () => title),
     contentModel: sanitiseText(page.contentmodel),
@@ -353,7 +353,7 @@ export function normalisePageMetadata(
     lastRevisionId: toNonNegativeInt(page.lastrevid),
     length: toNonNegativeInt(page.length, 100_000_000),
     fullUrl: toHttpsUrl(page.fullurl),
-  });
+  }));
 }
 
 /**
@@ -384,6 +384,240 @@ export const getPageMetadata = Effect.fn("Action.getPageMetadata")(function* (
     retry ?? DEFAULT_RETRY_OPTIONS,
   );
   return normalisePageMetadata(response, validTitle);
+});
+
+// ── Article item and lead (action=query, redirects followed) ────────────
+
+const ArticlePage = Schema.Struct({
+  ...pageEntryFields,
+  /** The ID of the page's latest revision (`prop=info`). */
+  lastrevid: lenientField(Schema.Int),
+  /** The page's full URL (`prop=info&inprop=url`). */
+  fullurl: lenientField(Schema.String),
+  /** The page's properties (`prop=pageprops`); only `wikibase_item` is requested. */
+  pageprops: Schema.optional(
+    Schema.Struct({
+      /** The id of the Wikidata item the page is linked to. */
+      wikibase_item: lenientField(Schema.String),
+    }),
+  ),
+  /** The plain-text extract (`prop=extracts`, TextExtracts). */
+  extract: lenientField(Schema.String),
+});
+
+/**
+ * Lenient schema for the `action=query&redirects=1` response envelope that
+ * {@link getWikibaseItem} and {@link getLeadExtract} decode before
+ * {@link normaliseWikibaseItem} and {@link normaliseLeadExtract}. It has
+ * only the fields those two request (`prop=pageprops`, and for the lead
+ * also `prop=info|extracts`). Every field is optional, so a partial
+ * response decodes; a container of the wrong kind fails the decode, which
+ * both report as a `RequestFailed`.
+ */
+export const ArticleResponse = Schema.Struct({
+  /** The query result; absent on an error response. */
+  query: Schema.optional(
+    Schema.Struct({
+      /** The requested page after redirects, keyed by page ID. */
+      pages: Schema.optional(Schema.Record(Schema.String, ArticlePage)),
+    }),
+  ),
+});
+export type ArticleResponse = typeof ArticleResponse.Type;
+
+/** The first page entry that names a stored page: not `missing`, `invalid` or `special`. */
+function storedPage<A extends PageFlags>(pages?: R.ReadonlyRecord<string, A>): Option.Option<A> {
+  return Arr.findFirst(
+    R.values(pages ?? {}),
+    (page) =>
+      page.missing === undefined && page.invalid === undefined && page.special === undefined,
+  );
+}
+
+/** The flags MediaWiki sets on a page entry that names no stored page. */
+interface PageFlags {
+  readonly missing?: unknown;
+  readonly invalid?: unknown;
+  readonly special?: unknown;
+}
+
+/** A Wikidata item id (`Q<digits>`), upper-cased, or `None`. */
+function toItemId(value?: string): Option.Option<string> {
+  return Option.filter(
+    Option.map(sanitiseText(value), (id) => id.toUpperCase()),
+    (id) => /^Q[1-9]\d{0,18}$/.test(id),
+  );
+}
+
+/**
+ * Validates `title`, then runs an `action=query` for it that follows a
+ * redirect and asks for its `wikibase_item` page property, with `params`
+ * added; decodes the {@link ArticleResponse}.
+ */
+const queryArticle = Effect.fnUntraced(function* (
+  host: string,
+  title: string,
+  params: Record<string, string>,
+  retry?: RetryOptions,
+) {
+  const validTitle = yield* requireTitle(title);
+  const client = yield* WikimediaClient;
+  const response = yield* client.getJson(
+    actionRequest(host, "query", {
+      titles: validTitle,
+      redirects: "1",
+      ppprop: "wikibase_item",
+      ...params,
+    }),
+    ArticleResponse,
+    retry ?? DEFAULT_RETRY_OPTIONS,
+  );
+  return { validTitle, response };
+});
+
+/** A wiki page and the Wikidata item it is linked to, from {@link getWikibaseItem}. */
+export interface WikibaseItemLink {
+  /**
+   * The page's MediaWiki page ID (`pageid`). `None` if the response's
+   * `pageid` is absent or isn't a non-negative safe integer.
+   */
+  readonly pageId: Option.Option<number>;
+  /**
+   * The page's title as MediaWiki reports it, after normalisation and after
+   * following a redirect: for `UK` on English Wikipedia it is
+   * `United Kingdom`. If the response has no usable title, it is the title
+   * as requested after validation.
+   */
+  readonly title: string;
+  /** The linked Wikidata item's id (`Q<digits>`), upper-cased and validated. */
+  readonly itemId: string;
+}
+
+/**
+ * Normalises an {@link ArticleResponse} into the page's
+ * {@link WikibaseItemLink}; `None` when it names no stored page or the page
+ * has no valid `wikibase_item` page property.
+ */
+export function normaliseWikibaseItem(
+  response: ArticleResponse,
+  title: string,
+): Option.Option<WikibaseItemLink> {
+  return Option.flatMap(storedPage(response.query?.pages), (page) =>
+    Option.map(toItemId(page.pageprops?.wikibase_item), (itemId): WikibaseItemLink => ({
+      pageId: toNonNegativeInt(page.pageid),
+      title: Option.getOrElse(sanitiseText(page.title), () => title),
+      itemId,
+    })),
+  );
+}
+
+/**
+ * Fetches the Wikidata item a wiki page is linked to, from its
+ * `wikibase_item` page property (`prop=pageprops`), following a redirect
+ * (`redirects=1`) so a redirect title yields its target's item. Succeeds
+ * with `None` when the title names no stored page, or the page is linked to
+ * no item. Fails with {@link InvalidRequest} for an invalid host or title,
+ * and as {@link getPageMetadata} does otherwise.
+ */
+export const getWikibaseItem = Effect.fn("Action.getWikibaseItem")(function* (
+  host: string,
+  title: string,
+  retry?: RetryOptions,
+) {
+  const { validTitle, response } = yield* queryArticle(host, title, { prop: "pageprops" }, retry);
+  return normaliseWikibaseItem(response, validTitle);
+});
+
+/** Upper bound, in UTF-16 code units, on {@link LeadExtract.text}. */
+export const MAX_EXTRACT_LENGTH = 20_000;
+
+/**
+ * A page's lead section as plain text, with what a caller needs to store it
+ * under CC BY-SA: the page URL and the revision it was read from.
+ */
+export interface LeadExtract {
+  /** The page's MediaWiki page ID (`pageid`); `None` if absent or not a non-negative safe integer. */
+  readonly pageId: Option.Option<number>;
+  /**
+   * The page's title as MediaWiki reports it, after normalisation and after
+   * following a redirect. If the response has no usable title, it is the
+   * title as requested after validation.
+   */
+  readonly title: string;
+  /**
+   * The lead section (the text before the first heading) as plain text,
+   * from the TextExtracts extension: markup, references, infoboxes and
+   * tables removed, paragraphs separated by `\n`. Trimmed and cut at
+   * {@link MAX_EXTRACT_LENGTH} code units; never empty.
+   */
+  readonly text: string;
+  /**
+   * The ID (`lastrevid`) of the page's latest revision when the extract was
+   * made, which the extract was rendered from. Cite it with
+   * {@link LeadExtract.url} for attribution.
+   */
+  readonly revisionId: Option.Option<number>;
+  /**
+   * The page's full URL (`fullurl`), such as
+   * `https://en.wikipedia.org/wiki/Douglas_Adams`; `None` unless it is an
+   * absolute `https:` URL of at most 2000 characters.
+   */
+  readonly url: Option.Option<string>;
+  /** The id of the Wikidata item the page is linked to, if any, validated as {@link WikibaseItemLink.itemId} is. */
+  readonly itemId: Option.Option<string>;
+}
+
+/**
+ * Normalises an {@link ArticleResponse} into the page's {@link LeadExtract};
+ * `None` when it names no stored page or the extract is absent or blank.
+ */
+export function normaliseLeadExtract(
+  response: ArticleResponse,
+  title: string,
+): Option.Option<LeadExtract> {
+  return Option.flatMap(storedPage(response.query?.pages), (page) =>
+    Option.map(
+      Option.filter(Option.map(Option.fromUndefinedOr(page.extract), Str.trim), Str.isNonEmpty),
+      (text): LeadExtract => ({
+        pageId: toNonNegativeInt(page.pageid),
+        title: Option.getOrElse(sanitiseText(page.title), () => title),
+        text: text.slice(0, MAX_EXTRACT_LENGTH),
+        revisionId: toNonNegativeInt(page.lastrevid),
+        url: toHttpsUrl(page.fullurl),
+        itemId: toItemId(page.pageprops?.wikibase_item),
+      }),
+    ),
+  );
+}
+
+/**
+ * Fetches a page's lead section as plain text (`prop=extracts` with
+ * `exintro` and `explaintext`, from the TextExtracts extension that
+ * Wikipedia runs), with its URL, latest revision id and linked Wikidata item
+ * in the same request, following a redirect. Succeeds with `None` when the
+ * title names no stored page or the page has no lead text (TextExtracts
+ * returns none for some pages, such as those that open with a heading).
+ * Fails with {@link InvalidRequest} for an invalid host or title, and as
+ * {@link getPageMetadata} does otherwise.
+ */
+export const getLeadExtract = Effect.fn("Action.getLeadExtract")(function* (
+  host: string,
+  title: string,
+  retry?: RetryOptions,
+) {
+  const { validTitle, response } = yield* queryArticle(
+    host,
+    title,
+    {
+      prop: "extracts|info|pageprops",
+      exintro: "1",
+      explaintext: "1",
+      exsectionformat: "plain",
+      inprop: "url",
+    },
+    retry,
+  );
+  return normaliseLeadExtract(response, validTitle);
 });
 
 // ── Search (action=query&list=search) ────────────────────────────────────

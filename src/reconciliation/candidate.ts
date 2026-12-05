@@ -18,7 +18,7 @@ import * as P from "effect/Predicate";
 import type * as R from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { normaliseTitle } from "../core.ts";
+import { normaliseTitle, normaliseWikimediaHost } from "../core.ts";
 
 /**
  * A provider-neutral Wikidata candidate match. Every string field is
@@ -33,9 +33,9 @@ export interface WikidataCandidate {
   /** Short English description, used for disambiguation, if present. */
   readonly description: Option.Option<string>;
   /**
-   * `instance of` (P31) target QIDs, where cheaply available — these help
-   * a reviewer tell a person from a film from a concept.
-   * Empty when the lookup path didn't fetch claims (label search doesn't).
+   * `instance of` (P31) target QIDs, at most {@link MAX_INSTANCE_OF} — these
+   * help a reviewer tell a person from a film from a concept, or a caller
+   * classify the candidate. Empty when the item has none.
    */
   readonly instanceOf: readonly string[];
 }
@@ -289,6 +289,8 @@ export interface WikidataFacts {
   readonly qid: string;
   /** The facts, in order: the {@link ItemFact}, then {@link IdentifierFact}s, {@link DateFact}s and {@link ImageFact}s. */
   readonly facts: readonly WikidataFact[];
+  /** The item's label, description and aliases in the requested language, and its sitelinks. */
+  readonly terms: WikidataTerms;
 }
 
 /** Cap on how many {@link IdentifierFact}s we extract per item. */
@@ -461,3 +463,268 @@ export function normaliseCommonsImage(raw: string): Option.Option<{
     }),
   );
 }
+
+// ── Terms ─────────────────────────────────────────────────────────────
+
+/**
+ * The default language for terms: English. Labels, descriptions and aliases
+ * are returned in one language; there is no fallback to another.
+ */
+export const DEFAULT_TERMS_LANGUAGE = "en";
+
+/** Cap on how many aliases {@link WikidataTerms} keeps. */
+export const MAX_ALIASES = 50;
+
+/**
+ * Validates a Wikimedia language code (`en`, `pt-br`, `zh-hant`,
+ * `be-tarask`) and lower-cases it, or returns `None`. The strict pattern
+ * keeps the code safe to place in a request's `languages` parameter.
+ */
+export function normaliseLanguageCode(raw: string): Option.Option<string> {
+  const cleaned = raw.trim().toLowerCase();
+  return /^[a-z]{2,3}(?:-[a-z0-9]{1,8}){0,3}$/.test(cleaned) ? Option.some(cleaned) : Option.none();
+}
+
+/** A page linked to the item on a Wikimedia wiki. */
+export interface WikidataSitelink {
+  /** The wiki's global site id, such as `"enwiki"` or `"commonswiki"`. */
+  readonly site: string;
+  /** The linked page's title, with spaces and any namespace prefix, such as `"Douglas Adams"`. */
+  readonly title: string;
+}
+
+/** An item's terms in one language, and its sitelinks. */
+export interface WikidataTerms {
+  /** The language the label, description and aliases are in, such as `"en"`. */
+  readonly language: string;
+  /** The item's label in {@link WikidataTerms.language}; `None` when it has none in that language. */
+  readonly label: Option.Option<string>;
+  /** The item's description in {@link WikidataTerms.language}; `None` when it has none. */
+  readonly description: Option.Option<string>;
+  /** The item's aliases in {@link WikidataTerms.language}, in Wikidata's order, at most {@link MAX_ALIASES}. */
+  readonly aliases: readonly string[];
+  /**
+   * Every page linked to the item, whatever its language, in Wikidata's
+   * order. A sitelink whose site id isn't lower-case letters, digits and
+   * `_` is dropped.
+   */
+  readonly sitelinks: readonly WikidataSitelink[];
+}
+
+// ── Classes ───────────────────────────────────────────────────────────
+
+/** Default for how many `subclass of` (P279) steps the class walk takes above an item's direct classes. */
+export const DEFAULT_CLASS_DEPTH = 10;
+
+/** The most `subclass of` steps a class walk may be asked to take. */
+export const MAX_CLASS_DEPTH = 20;
+
+/**
+ * Cap on how many classes one level of the class walk visits; further
+ * classes at that level are not followed.
+ */
+export const MAX_CLASSES_PER_LEVEL = 500;
+
+/** One of the requested classes that the item is an instance of, and how far up it was reached. */
+export interface ClassMatch {
+  /** The matched class's item id (`Q<digits>`), as requested. */
+  readonly qid: string;
+  /**
+   * How many `subclass of` (P279) steps above the item's direct classes the
+   * class was first reached: `0` for a direct `instance of` (P31) class,
+   * `1` for a superclass of one, and so on.
+   */
+  readonly depth: number;
+}
+
+// ── Articles ──────────────────────────────────────────────────────────
+
+/** The wiki a bare article title is looked up on: English Wikipedia. */
+export const DEFAULT_ARTICLE_HOST = "en.wikipedia.org";
+
+/** A page on a Wikimedia wiki: its host and title. */
+export interface ArticleReference {
+  /** The wiki's host, validated and lower-cased, such as `"en.wikipedia.org"`. */
+  readonly host: string;
+  /** The page title, with spaces rather than underscores, such as `"Douglas Adams"`. */
+  readonly title: string;
+}
+
+/** `new URL(value)`, or `None` when it throws. */
+const parseUrl = Option.liftThrowable((value: string) => new URL(value));
+
+/** `decodeURIComponent(value)`, or `None` for a malformed escape. */
+const decodeComponent = Option.liftThrowable(decodeURIComponent);
+
+/** The title a wiki page URL names: the path after `/wiki/`, or `/w/index.php`'s `title`. */
+function titleFromUrl(url: URL): Option.Option<string> {
+  if (url.pathname.startsWith("/wiki/")) {
+    return decodeComponent(url.pathname.slice("/wiki/".length));
+  }
+  return url.pathname === "/w/index.php"
+    ? Option.fromNullOr(url.searchParams.get("title"))
+    : Option.none();
+}
+
+/** A validated {@link ArticleReference}, with the title's underscores turned into spaces. */
+function articleReference(host: string, title: string): Option.Option<ArticleReference> {
+  return Option.flatMap(normaliseWikimediaHost(host), (validHost) =>
+    Option.map(normaliseTitle(title), (validTitle) => ({
+      host: validHost,
+      title: validTitle.replaceAll("_", " "),
+    })),
+  );
+}
+
+/**
+ * Parses an untrusted article reference: a page URL on a Wikimedia wiki
+ * (`https://en.wikipedia.org/wiki/Douglas_Adams`, the same without the
+ * scheme, a mobile `en.m.wikipedia.org` URL, or `/w/index.php?title=…`), or
+ * otherwise a bare title on `host`. A URL's percent-escapes are decoded and
+ * its query and fragment ignored. Returns `None` for a URL off the
+ * Wikimedia hosts `Core.normaliseWikimediaHost` accepts, one that names no
+ * page, or a title `Core.normaliseTitle` rejects.
+ */
+export function parseArticleReference(
+  raw: string,
+  host: string = DEFAULT_ARTICLE_HOST,
+): Option.Option<ArticleReference> {
+  const trimmed = raw.trim();
+  const withScheme = /^[a-z0-9.-]+\.[a-z]+\/(?:wiki\/|w\/index\.php)/i.test(trimmed)
+    ? `https://${trimmed}`
+    : trimmed;
+  if (!/^https?:\/\//i.test(withScheme)) return articleReference(host, trimmed);
+  return Option.flatMap(parseUrl(withScheme), (url) =>
+    Option.flatMap(titleFromUrl(url), (title) =>
+      articleReference(url.hostname.replace(/^([a-z0-9-]+)\.m\./, "$1."), title),
+    ),
+  );
+}
+
+// ── Statement facts ───────────────────────────────────────────────────
+
+/** Cap on how many statement facts `facts` returns for one property. */
+export const MAX_FACTS_PER_PROPERTY = 50;
+
+/** The fields every {@link StatementFact} carries. */
+const statementFields = {
+  /** The property the statement is on, such as `"P31"`. */
+  property: Schema.String,
+  /** The statement's rank; deprecated statements are never returned. */
+  rank: Schema.Literals(["preferred", "normal"]),
+};
+
+/** A statement whose value is a Wikidata item (`_tag: "ItemValue"`). */
+export const ItemValueFact = Schema.TaggedStruct("ItemValue", {
+  ...statementFields,
+  /** The value's item id (`Q<digits>`). */
+  qid: Schema.String,
+  /** The value's entity IRI, `http://www.wikidata.org/entity/<qid>`. */
+  iri: Schema.String,
+});
+
+/** A statement whose value is a Wikidata item; see {@link ItemValueFact}. */
+export type ItemValueFact = typeof ItemValueFact.Type;
+
+/** A statement whose value is a point in time (`_tag: "Time"`); read as {@link DateFact} is. */
+export const TimeFact = Schema.TaggedStruct("Time", {
+  ...statementFields,
+  /** The Wikibase timestamp without its leading `+`, read as a {@link DateFact}'s `time` is. */
+  time: Schema.String,
+  /** Wikibase's precision code from 0 to 14 (11 is a day), or `null`. */
+  precision: Schema.NullOr(Schema.Int),
+  /** The calendar `time` is written in, or `null` when unknown. */
+  calendar: Schema.NullOr(Schema.Literals(["gregorian", "julian"])),
+});
+
+/** A statement whose value is a point in time; see {@link TimeFact}. */
+export type TimeFact = typeof TimeFact.Type;
+
+/** A statement whose value is a quantity (`_tag: "Quantity"`). */
+export const QuantityFact = Schema.TaggedStruct("Quantity", {
+  ...statementFields,
+  /** The amount as a decimal string without a leading `+`, such as `"2145906"` or `"-273.15"`. */
+  amount: Schema.String,
+  /** The unit's item id, such as `"Q11573"` (metre); `null` for a dimensionless quantity. */
+  unit: Schema.NullOr(Schema.String),
+  /** The lower bound of the amount's uncertainty, in the same form; `null` when none is given. */
+  lowerBound: Schema.NullOr(Schema.String),
+  /** The upper bound of the amount's uncertainty, in the same form; `null` when none is given. */
+  upperBound: Schema.NullOr(Schema.String),
+});
+
+/** A statement whose value is a quantity; see {@link QuantityFact}. */
+export type QuantityFact = typeof QuantityFact.Type;
+
+/** A statement whose value is a geographic coordinate (`_tag: "Coordinate"`). */
+export const CoordinateFact = Schema.TaggedStruct("Coordinate", {
+  ...statementFields,
+  /** The latitude in decimal degrees, north positive, from -90 to 90. */
+  latitude: Schema.Finite,
+  /** The longitude in decimal degrees, east positive, from -360 to 360. */
+  longitude: Schema.Finite,
+  /** The coordinate's precision in degrees, or `null`. */
+  precision: Schema.NullOr(Schema.Finite),
+  /** The item id of the body the coordinate is on (`"Q2"` is Earth), or `null` when not given. */
+  globe: Schema.NullOr(Schema.String),
+});
+
+/** A statement whose value is a geographic coordinate; see {@link CoordinateFact}. */
+export type CoordinateFact = typeof CoordinateFact.Type;
+
+/** A statement whose value is a plain string (`_tag: "String"`): a URL, a Commons file, a formula, …. */
+export const StringFact = Schema.TaggedStruct("String", {
+  ...statementFields,
+  /** The string, whitespace collapsed and cut at {@link MAX_CANDIDATE_TEXT_LENGTH} code units. */
+  value: Schema.String,
+  /** The property's datatype, such as `"url"`, `"commonsMedia"` or `"string"`; `null` when not given. */
+  datatype: Schema.NullOr(Schema.String),
+});
+
+/** A statement whose value is a plain string; see {@link StringFact}. */
+export type StringFact = typeof StringFact.Type;
+
+/** A statement whose value is an external identifier (`_tag: "ExternalId"`), for any property. */
+export const ExternalIdFact = Schema.TaggedStruct("ExternalId", {
+  ...statementFields,
+  /** The identifier, whitespace collapsed and cut at {@link MAX_CANDIDATE_TEXT_LENGTH} code units. */
+  value: Schema.String,
+});
+
+/** A statement whose value is an external identifier; see {@link ExternalIdFact}. */
+export type ExternalIdFact = typeof ExternalIdFact.Type;
+
+/** A statement whose value is text in one language (`_tag: "Text"`), such as an official name. */
+export const TextFact = Schema.TaggedStruct("Text", {
+  ...statementFields,
+  /** The text, whitespace collapsed and cut at {@link MAX_CANDIDATE_TEXT_LENGTH} code units. */
+  text: Schema.String,
+  /** The text's language code, such as `"fr"`; `null` when missing or malformed. */
+  language: Schema.NullOr(Schema.String),
+});
+
+/** A statement whose value is text in one language; see {@link TextFact}. */
+export type TextFact = typeof TextFact.Type;
+
+/**
+ * A statement on an item for any property, as `WikidataLookup.facts`
+ * returns it, tagged by value kind: {@link ItemValueFact} (`"ItemValue"`),
+ * {@link TimeFact} (`"Time"`), {@link QuantityFact} (`"Quantity"`),
+ * {@link CoordinateFact} (`"Coordinate"`), {@link StringFact} (`"String"`),
+ * {@link ExternalIdFact} (`"ExternalId"`) or {@link TextFact} (`"Text"`).
+ * Branch on `_tag` or use the schema's `match`. Every value is validated and
+ * bounded before it is returned; decoding through the schema checks only the
+ * shape.
+ */
+export const StatementFact = Schema.Union([
+  ItemValueFact,
+  TimeFact,
+  QuantityFact,
+  CoordinateFact,
+  StringFact,
+  ExternalIdFact,
+  TextFact,
+]).pipe(Schema.toTaggedUnion("_tag"));
+
+/** A statement on an item for any property; see {@link StatementFact}. */
+export type StatementFact = typeof StatementFact.Type;
