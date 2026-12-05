@@ -418,7 +418,9 @@ export interface MultistreamPageRecordsOptions {
    * decoding, and their records interleave as they arrive, though each
    * range's own records stay in order. Decoding still runs on one core, as
    * a bzip2 decoder in JavaScript and the XML reader both run on the event
-   * loop.
+   * loop. Memory grows with it: each open range holds its own reader and
+   * decoder state, and `"unbounded"` opens every range the stream yields, so
+   * prefer a small number.
    */
   readonly concurrency?: number | "unbounded";
 }

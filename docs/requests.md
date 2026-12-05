@@ -26,6 +26,16 @@ The cost is a CORS preflight. `Api-User-Agent` isn't a [CORS-safelisted request 
 
 `Core.WikimediaClient` reads the reference once, when its layer is built. `Dumps.fromHttpRange` reads it from the program's context when the stream runs, or takes a `userAgent` option that wins over it. Merging the reference into the layer with `Layer.provideMerge`, as above, reaches both (`Dumps.fromHttpRange` also needs an `HttpClient`, such as `FetchHttpClient.layer`, which `Core.wikimediaLayer` doesn't expose). So does `Effect.provideService(Core.UserAgent, userAgent)` placed outside the `Effect.provide` that builds the layer. `Layer.provide` reaches the client only. A `provideService` the layer build doesn't see reaches the dump download only: one applied inside `Effect.provide(Core.wikimediaLayer)`, or per run on a `ManagedRuntime` made from the layer.
 
+An application that configures from its environment can read the value from `WIKIMEDIA_USER_AGENT` with `Core.userAgentFromConfig`, which keeps `Core.USER_AGENT` when the variable is unset: `Core.wikimediaLayer.pipe(Layer.provideMerge(Core.userAgentFromConfig))`.
+
+## Retries and timeouts
+
+A `429` or `503` response, or an Action API `maxlag` error body, fails as `Core.RateLimited` carrying the server's `Retry-After` in seconds (`Core.DEFAULT_MAXLAG_SECONDS` when the header is absent or a date). The client waits that long and tries again, at most `maxRetries` times; a wait longer than `maxDelaySeconds` fails at once instead, so no request goes out before the server allows it. The defaults (`Core.DEFAULT_RETRY_OPTIONS`) are 3 retries and 30 seconds. Change them for a program or one call with `Effect.provideService(Core.RetryPolicy, { maxRetries, maxDelaySeconds })`, or pass `retry` to a single surface function. The retry is a `Schedule` (`Core.maxlagSchedule`), so you can combine it with one of your own; each wait is logged at `Debug` level.
+
+Each attempt (the request and reading its body) has a time limit, `Core.RequestTimeout`, 2 minutes by default. An attempt that runs over fails as `Core.RequestFailed` with a `TimeoutFailure` reason and isn't retried. Every other `RequestFailed` names its reason too: `HttpStatusFailure` (with the `status`), `TransportFailure` or `DecodeFailure`. Recover from one with `Effect.catchReason("RequestFailed", "HttpStatusFailure", …)`.
+
+Each attempt runs in a `WikimediaClient.attempt` span annotated with the host, path and response status, for a tracer you provide.
+
 ## Anonymous requests
 
 Every Action API (`/w/api.php`) request carries `origin=*`, so a page on another origin can read the response: without an `origin` parameter MediaWiki sends no CORS headers on the Action API. `origin=*` is MediaWiki's anonymous mode, so `Action`, `Commons`, `Wikidata` and `Reconciliation` make anonymous requests. MediaWiki answers as a logged-out user whatever credentials arrive, which is all these read-only surfaces need, and their limits are already the anonymous ones. Two setups lose their credentials:
