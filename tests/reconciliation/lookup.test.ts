@@ -43,6 +43,7 @@ import {
   InvalidQuery,
   type LookupError,
   LookupFailed,
+  StatementFact,
   type WikidataCandidate,
   WikidataFact,
   type WikidataFacts,
@@ -64,6 +65,7 @@ function routeKeyFor(request: Core.WikimediaRequest): Option.Option<string> {
   if (request.params?.list === "search") return Option.some("list=search");
   if (request.params?.action === "wbsearchentities") return Option.some("action=wbsearchentities");
   if (request.params?.action === "wbgetentities") return Option.some("action=wbgetentities");
+  if (request.params?.action === "query") return Option.some("action=query");
   return Option.none();
 }
 
@@ -961,6 +963,473 @@ layer(Layer.merge(stubLookupLayer, NodeServices.layer))("WikidataLookup.enrich",
         },
       });
       assertInstanceOf(yield* Effect.flip(enrichEffect(provideStub, "Q42")), LookupFailed);
+    }),
+  );
+});
+
+// ── Label search: instance of ────────────────────────────────────────
+
+/** A `value`-snak item claim on `property` pointing at `target`, with an optional rank. */
+const itemClaim = (property: string, target: string, rank = "normal") => ({
+  rank,
+  mainsnak: {
+    snaktype: "value",
+    property,
+    datatype: "wikibase-item",
+    datavalue: { type: "wikibase-entityid", value: { "entity-type": "item", id: target } },
+  },
+});
+
+/** A `wbgetentities` body of items, each with only the given claims. */
+const itemsBody = (items: Record<string, Record<string, readonly unknown[]>>) => ({
+  entities: R.map(items, (claims, id) => ({ id, claims })),
+});
+
+/** Runs one `WikidataLookup` method through `provideStub`. */
+const runLookup = <A>(
+  provideStub: ProvideStub,
+  use: (lookup: WikidataLookup["Service"]) => Effect.Effect<A, LookupError>,
+): Effect.Effect<A, LookupError, WikidataLookup> =>
+  Effect.flatMap(WikidataLookup, use).pipe(provideStub);
+
+layer(stubLookupLayer)("WikidataLookup.searchByLabel instanceOf", (it) => {
+  it.effect("fills each candidate's instanceOf from one batched claims fetch", () =>
+    Effect.gen(function* () {
+      const { requests, provideStub } = stubClient({
+        "action=wbsearchentities": {
+          body: {
+            search: [
+              { id: "Q90", label: "Paris" },
+              { id: "Q167646", label: "Paris" },
+            ],
+          },
+        },
+        "action=wbgetentities": {
+          body: itemsBody({
+            Q90: { P31: [itemClaim("P31", "Q515"), itemClaim("P31", "Q5119")] },
+          }),
+        },
+      });
+      const candidates = yield* runLookup(provideStub, (lookup) => lookup.searchByLabel("Paris"));
+      expect(candidates.map(Struct.pick(["qid", "instanceOf"]))).toEqual([
+        { qid: "Q90", instanceOf: ["Q515", "Q5119"] },
+        // Not returned by the claims fetch: left empty rather than dropped.
+        { qid: "Q167646", instanceOf: [] },
+      ]);
+      const fetches = requests.filter((r) => r.params?.action === "wbgetentities");
+      expect(fetches.map((r) => [r.params?.ids, r.params?.props])).toEqual([
+        ["Q90|Q167646", "claims"],
+      ]);
+    }),
+  );
+
+  it.effect("makes no claims fetch when the search finds nothing", () =>
+    Effect.gen(function* () {
+      const { requests, provideStub } = stubClient({
+        "action=wbsearchentities": { body: { search: [] } },
+      });
+      yield* runLookup(provideStub, (lookup) => lookup.searchByLabel("zzz"));
+      expect(requests.map((r) => r.params?.action)).toEqual(["wbsearchentities"]);
+    }),
+  );
+});
+
+// ── Enrich: terms ────────────────────────────────────────────────────
+
+layer(Layer.merge(stubLookupLayer, NodeServices.layer))("WikidataLookup.enrich terms", (it) => {
+  it.effect("returns the English terms and every sitelink from the recorded Q42 item", () =>
+    Effect.gen(function* () {
+      const q42 = yield* readFixtureJson("wikidata-q42.json");
+      const { requests, provideStub } = stubClient({ "action=wbgetentities": { body: q42 } });
+      const facts = yield* runLookup(provideStub, (lookup) => lookup.enrich("Q42"));
+      expect(Option.map(facts, (found) => found.terms)).toEqual(
+        Option.some({
+          language: "en",
+          label: Option.some("Douglas Adams"),
+          description: Option.some("English science fiction writer and humorist (1952–2001)"),
+          aliases: ["Douglas Noel Adams", "Douglas Noël Adams"],
+          sitelinks: [
+            { site: "enwiki", title: "Douglas Adams" },
+            { site: "dewiki", title: "Douglas Adams" },
+          ],
+        }),
+      );
+      expect(requests[0]?.params).toMatchObject({
+        languages: "en",
+        props: "labels|descriptions|aliases|claims|sitelinks",
+      });
+    }),
+  );
+
+  it.effect("asks for the requested language and reads the terms in it", () =>
+    Effect.gen(function* () {
+      const q42 = yield* readFixtureJson("wikidata-q42.json");
+      const { requests, provideStub } = stubClient({ "action=wbgetentities": { body: q42 } });
+      const facts = yield* runLookup(provideStub, (lookup) =>
+        lookup.enrich("Q42", { language: " DE " }),
+      );
+      expect(
+        Option.map(facts, (found) =>
+          Struct.pick(found.terms, ["language", "label", "description", "aliases"]),
+        ),
+      ).toEqual(
+        Option.some({
+          language: "de",
+          label: Option.some("Douglas Adams"),
+          description: Option.none(),
+          aliases: [],
+        }),
+      );
+      expect(requests[0]?.params?.languages).toBe("de");
+    }),
+  );
+
+  it.effect("rejects a malformed language before any request", () =>
+    Effect.gen(function* () {
+      const { requests, provideStub } = stubClient({});
+      const failure = yield* Effect.flip(
+        runLookup(provideStub, (lookup) => lookup.enrich("Q42", { language: "en|fr" })),
+      );
+      expect(failure).toMatchObject({ _tag: "InvalidQuery", kind: "language", value: "en|fr" });
+      expect(requests).toEqual([]);
+    }),
+  );
+});
+
+// ── Facts for any property ───────────────────────────────────────────
+
+/** A `P1082` quantity claim with `amount` and `unit`. */
+const quantityClaim = (amount: string, unit: string) => ({
+  mainsnak: {
+    snaktype: "value",
+    property: "P1082",
+    datatype: "quantity",
+    datavalue: { type: "quantity", value: { amount, unit } },
+  },
+});
+
+layer(Layer.merge(stubLookupLayer, NodeServices.layer))("WikidataLookup.facts", (it) => {
+  it.effect("returns a typed fact for each datatype in the recorded Q42 item", () =>
+    Effect.gen(function* () {
+      const q42 = yield* readFixtureJson("wikidata-q42.json");
+      const { requests, provideStub } = stubClient({ "action=wbgetentities": { body: q42 } });
+      const facts = yield* runLookup(provideStub, (lookup) =>
+        lookup.facts("Q42", [
+          "P625",
+          "p2048",
+          "P1813",
+          "P856",
+          "P214",
+          "P569",
+          "P1477",
+          "P40",
+          "P9999",
+          "P625",
+        ]),
+      );
+      const list = Option.getOrElse(facts, () => expect.unreachable("expected facts"));
+      expect(list).toEqual([
+        {
+          _tag: "Coordinate",
+          property: "P625",
+          rank: "normal",
+          latitude: 52.2053,
+          longitude: 0.1218,
+          precision: 0.0001,
+          globe: "Q2",
+        },
+        {
+          _tag: "Quantity",
+          property: "P2048",
+          rank: "normal",
+          amount: "1.96",
+          unit: "Q11573",
+          lowerBound: "1.95",
+          upperBound: "1.97",
+        },
+        { _tag: "Text", property: "P1813", rank: "normal", text: "Douglas Adams", language: "en" },
+        {
+          _tag: "String",
+          property: "P856",
+          rank: "normal",
+          value: "https://douglasadams.com",
+          datatype: "url",
+        },
+        { _tag: "ExternalId", property: "P214", rank: "normal", value: "113230702" },
+        expect.objectContaining({ _tag: "Time", property: "P569", time: "1952-03-11T00:00:00Z" }),
+      ]);
+      // Every fact decodes against the published schema.
+      expect(
+        yield* Effect.forEach(list, (fact) => Schema.decodeEffect(StatementFact)(fact), {
+          concurrency: 1,
+        }),
+      ).toEqual(list);
+      expect(requests[0]?.params?.props).toBe("claims");
+    }),
+  );
+
+  it.effect("keeps rank, drops deprecated statements and unusable values", () =>
+    Effect.gen(function* () {
+      const { provideStub } = stubClient({
+        "action=wbgetentities": {
+          body: itemsBody({
+            Q90: {
+              P31: [
+                itemClaim("P31", "Q515", "preferred"),
+                itemClaim("P31", "Q999", "deprecated"),
+                itemClaim("P31", "P31"),
+              ],
+              P1082: [
+                quantityClaim("+2145906", "1"),
+                quantityClaim("12 OR 1=1", "1"),
+                quantityClaim("+5", "https://example.com/unit"),
+              ],
+            },
+          }),
+        },
+      });
+      const facts = yield* runLookup(provideStub, (lookup) =>
+        lookup.facts("Q90", ["P31", "P1082"]),
+      );
+      expect(facts).toEqual(
+        Option.some([
+          {
+            _tag: "ItemValue",
+            property: "P31",
+            rank: "preferred",
+            qid: "Q515",
+            iri: "http://www.wikidata.org/entity/Q515",
+          },
+          {
+            _tag: "Quantity",
+            property: "P1082",
+            rank: "normal",
+            amount: "2145906",
+            unit: null,
+            lowerBound: null,
+            upperBound: null,
+          },
+        ]),
+      );
+    }),
+  );
+
+  it.effect("rejects a malformed property id before any request", () =>
+    Effect.gen(function* () {
+      const { requests, provideStub } = stubClient({});
+      const failure = yield* Effect.flip(
+        runLookup(provideStub, (lookup) => lookup.facts("Q42", ["P31", "P31|P279"])),
+      );
+      expect(failure).toMatchObject({ _tag: "InvalidQuery", kind: "property", value: "P31|P279" });
+      expect(requests).toEqual([]);
+    }),
+  );
+
+  it.effect("succeeds with None when the item is absent upstream", () =>
+    Effect.gen(function* () {
+      const { provideStub } = stubClient({ "action=wbgetentities": { body: { entities: {} } } });
+      expect(yield* runLookup(provideStub, (lookup) => lookup.facts("Q1", ["P31"]))).toEqual(
+        Option.none(),
+      );
+    }),
+  );
+});
+
+// ── Classes ──────────────────────────────────────────────────────────
+
+/**
+ * A small class graph: Paris (Q90) is a city (Q515) and a commune (Q484170).
+ * city → human settlement (Q486972) → geographic location (Q2221906);
+ * commune → local government (Q6501447) → organization (Q43229);
+ * a deprecated city → organization shortcut must not be followed, and
+ * Q484170 ↔ Q6501447 form a cycle.
+ */
+const classGraph = itemsBody({
+  Q90: { P31: [itemClaim("P31", "Q515"), itemClaim("P31", "Q484170")] },
+  Q515: {
+    P279: [itemClaim("P279", "Q486972"), itemClaim("P279", "Q43229", "deprecated")],
+  },
+  Q484170: { P279: [itemClaim("P279", "Q6501447")] },
+  Q486972: { P279: [itemClaim("P279", "Q2221906")] },
+  Q6501447: { P279: [itemClaim("P279", "Q43229"), itemClaim("P279", "Q484170")] },
+  Q2221906: {},
+  Q43229: {},
+});
+
+layer(stubLookupLayer)("WikidataLookup.classify", (it) => {
+  it.effect("returns each requested class with its depth, nearest first", () =>
+    Effect.gen(function* () {
+      const { requests, provideStub } = stubClient({
+        "action=wbgetentities": { body: classGraph },
+      });
+      const matches = yield* runLookup(provideStub, (lookup) =>
+        lookup.classify("Q90", ["Q43229", "Q2221906", "Q515", "Q5"]),
+      );
+      expect(matches).toEqual([
+        { qid: "Q515", depth: 0 },
+        { qid: "Q43229", depth: 2 },
+        { qid: "Q2221906", depth: 2 },
+      ]);
+      // The item, then one batched fetch per level; claims only.
+      expect(requests.map((r) => r.params?.ids)).toEqual([
+        "Q90",
+        "Q515|Q484170",
+        "Q486972|Q6501447",
+        "Q2221906|Q43229",
+      ]);
+      expect(requests.every((r) => r.params?.props === "claims")).toBe(true);
+    }),
+  );
+
+  it.effect("stops walking once every requested class is found", () =>
+    Effect.gen(function* () {
+      const { requests, provideStub } = stubClient({
+        "action=wbgetentities": { body: classGraph },
+      });
+      const matches = yield* runLookup(provideStub, (lookup) =>
+        lookup.classify("Q90", ["Q486972"]),
+      );
+      expect(matches).toEqual([{ qid: "Q486972", depth: 1 }]);
+      expect(requests).toHaveLength(2);
+    }),
+  );
+
+  it.effect("stops at maxDepth", () =>
+    Effect.gen(function* () {
+      const { requests, provideStub } = stubClient({
+        "action=wbgetentities": { body: classGraph },
+      });
+      const matches = yield* runLookup(provideStub, (lookup) =>
+        lookup.classify("Q90", ["Q515", "Q43229"], { maxDepth: 1 }),
+      );
+      expect(matches).toEqual([{ qid: "Q515", depth: 0 }]);
+      expect(requests).toHaveLength(2);
+    }),
+  );
+
+  it.effect("returns an empty list for an absent item, and makes no request for no classes", () =>
+    Effect.gen(function* () {
+      const { requests, provideStub } = stubClient({
+        "action=wbgetentities": { body: { entities: {} } },
+      });
+      expect(yield* runLookup(provideStub, (lookup) => lookup.classify("Q1", ["Q5"]))).toEqual([]);
+      expect(yield* runLookup(provideStub, (lookup) => lookup.classify("Q1", []))).toEqual([]);
+      expect(requests).toHaveLength(1);
+    }),
+  );
+
+  it.effect("rejects a malformed class id before any request", () =>
+    Effect.gen(function* () {
+      const { requests, provideStub } = stubClient({});
+      const failure = yield* Effect.flip(
+        runLookup(provideStub, (lookup) => lookup.classify("Q90", ["Q5", "human"])),
+      );
+      expect(failure).toMatchObject({ _tag: "InvalidQuery", kind: "identifier", value: "human" });
+      expect(requests).toEqual([]);
+    }),
+  );
+});
+
+// ── Articles ─────────────────────────────────────────────────────────
+
+layer(stubLookupLayer)("WikidataLookup.resolveArticle", (it) => {
+  it.effect("resolves a URL through a redirect to the linked item", () =>
+    Effect.gen(function* () {
+      const { requests, provideStub } = stubClient({
+        "action=query": {
+          body: {
+            query: {
+              redirects: [{ from: "UK", to: "United Kingdom" }],
+              pages: {
+                "31717": {
+                  pageid: 31717,
+                  title: "United Kingdom",
+                  pageprops: { wikibase_item: "Q145" },
+                },
+              },
+            },
+          },
+        },
+      });
+      const item = yield* runLookup(provideStub, (lookup) =>
+        lookup.resolveArticle("https://en.m.wikipedia.org/wiki/UK#History"),
+      );
+      expect(item).toEqual(
+        Option.some({ qid: "Q145", host: "en.wikipedia.org", title: "United Kingdom" }),
+      );
+      expect(requests[0]).toMatchObject({
+        host: "en.wikipedia.org",
+        params: { titles: "UK", redirects: "1", prop: "pageprops", ppprop: "wikibase_item" },
+      });
+    }),
+  );
+
+  it.effect("looks a bare title up on the given host", () =>
+    Effect.gen(function* () {
+      const { requests, provideStub } = stubClient({});
+      const item = yield* runLookup(provideStub, (lookup) =>
+        lookup.resolveArticle("Tour Eiffel", { host: "fr.wikipedia.org" }),
+      );
+      expect(item).toEqual(Option.none());
+      expect(requests[0]).toMatchObject({
+        host: "fr.wikipedia.org",
+        params: { titles: "Tour_Eiffel" },
+      });
+    }),
+  );
+
+  it.effect("rejects a URL off the Wikimedia hosts before any request", () =>
+    Effect.gen(function* () {
+      const { requests, provideStub } = stubClient({});
+      const failure = yield* Effect.flip(
+        runLookup(provideStub, (lookup) =>
+          lookup.resolveArticle("https://example.com/wiki/Douglas_Adams"),
+        ),
+      );
+      expect(failure).toMatchObject({ _tag: "InvalidQuery", kind: "article" });
+      expect(requests).toEqual([]);
+    }),
+  );
+});
+
+layer(stubLookupLayer)("WikidataLookup.leadSummary", (it) => {
+  it.effect("returns the lead text with its URL, revision and item", () =>
+    Effect.gen(function* () {
+      const { requests, provideStub } = stubClient({
+        "action=query": {
+          body: {
+            query: {
+              pages: {
+                "8091": {
+                  pageid: 8091,
+                  title: "Douglas Adams",
+                  lastrevid: 1234567,
+                  fullurl: "https://en.wikipedia.org/wiki/Douglas_Adams",
+                  pageprops: { wikibase_item: "Q42" },
+                  extract: "\nDouglas Noel Adams was an English author.\nHe wrote novels.\n",
+                },
+              },
+            },
+          },
+        },
+      });
+      const lead = yield* runLookup(provideStub, (lookup) => lookup.leadSummary("Douglas Adams"));
+      expect(lead).toEqual(
+        Option.some({
+          pageId: Option.some(8091),
+          title: "Douglas Adams",
+          text: "Douglas Noel Adams was an English author.\nHe wrote novels.",
+          revisionId: Option.some(1234567),
+          url: Option.some("https://en.wikipedia.org/wiki/Douglas_Adams"),
+          itemId: Option.some("Q42"),
+        }),
+      );
+      expect(requests[0]?.params).toMatchObject({
+        prop: "extracts|info|pageprops",
+        exintro: "1",
+        explaintext: "1",
+        redirects: "1",
+      });
     }),
   );
 });

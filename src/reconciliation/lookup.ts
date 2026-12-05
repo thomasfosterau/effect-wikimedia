@@ -1,7 +1,11 @@
 /**
  * The Wikidata reconciliation service: **Match** (`searchByLabel`,
- * `searchByIdentifier` → candidate items) and **Enrich** (`enrich` → the
- * selected facts for a confirmed QID).
+ * `searchByIdentifier` → candidate items; `resolveArticle` → a wiki
+ * article's item), **Classify** (`classify` → the nearest of a caller's
+ * classes) and **Enrich** (`enrich` → the selected facts and terms for a
+ * confirmed QID; `facts` → statements for any properties; `leadSummary` →
+ * an article's lead text). The caller supplies every class and property
+ * list: no entity type or class is built in.
  *
  * Match resolves a label and/or external identifiers to candidate Wikidata
  * items ({@link WikidataCandidate}: QID + label + description, plus
@@ -30,23 +34,44 @@ import * as Action from "../action.ts";
 import * as Core from "../core.ts";
 import * as Wikidata from "../wikidata.ts";
 import * as Arr from "effect/Array";
+import * as HashMap from "effect/HashMap";
+import * as HashSet from "effect/HashSet";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
+import * as Order from "effect/Order";
 import * as R from "effect/Record";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import {
+  type ArticleReference,
+  type ClassMatch,
+  DEFAULT_CLASS_DEPTH,
+  DEFAULT_TERMS_LANGUAGE,
   MAX_CANDIDATES,
+  MAX_CLASS_DEPTH,
+  MAX_CLASSES_PER_LEVEL,
   normaliseExternalIdValue,
   normaliseLabelQuery,
+  normaliseLanguageCode,
   normalisePropertyId,
   normaliseQid,
+  parseArticleReference,
+  type StatementFact,
   type WikidataCandidate,
   type WikidataFacts,
 } from "./candidate.ts";
-import { dedupedQids, hitToCandidate, itemToCandidate, normaliseFacts } from "./normalise.ts";
+import {
+  dedupedQids,
+  hitToCandidate,
+  itemToCandidate,
+  itemValues,
+  normaliseFacts,
+  statementFacts,
+  withInstanceOf,
+} from "./normalise.ts";
 
 /**
  * The fixed Wikidata host every request in this module targets. Passed
@@ -59,8 +84,11 @@ const WIKIDATA_HOST = "www.wikidata.org";
 /** The interface language we ask Wikidata for labels / descriptions in. */
 const DEFAULT_LANGUAGE = "en";
 
-/** The `wbgetentities` facets this service ever needs — narrower than effect-wikimedia's full-item default. */
+/** The `wbgetentities` facets a candidate needs — narrower than effect-wikimedia's full-item default. */
 const ENTITY_PROPS = ["labels", "descriptions", "claims"] as const;
+
+/** The `wbgetentities` facets `enrich` needs: the full item. */
+const ENRICH_PROPS = ["labels", "descriptions", "aliases", "claims", "sitelinks"] as const;
 
 /** A bad input the caller supplied — fix the input, don't retry. */
 export class InvalidQuery extends Schema.TaggedError<
@@ -74,9 +102,12 @@ export class InvalidQuery extends Schema.TaggedError<
    * whitespace are ignored). `"identifier"`: a `searchByIdentifier` value
    * that, once trimmed, is empty, longer than 256 UTF-16 code units, or has a
    * character other than ASCII letters, digits, space and `.` `_` `:` `/`
-   * `-`; also an `enrich` argument that isn't an item id (`Q<digits>`).
+   * `-`; also an item id argument that isn't one (`Q<digits>`), and a
+   * `facts` property id that isn't one. `"language"`: a language code
+   * `normaliseLanguageCode` rejects. `"article"`: an article reference
+   * `parseArticleReference` rejects, or an invalid default host.
    */
-  kind: Schema.Literals(["label", "property", "identifier"]),
+  kind: Schema.Literals(["label", "property", "identifier", "language", "article"]),
   /** The rejected input exactly as the caller passed it, before any trimming or case folding. */
   value: Schema.String,
 }) {}
@@ -109,6 +140,38 @@ export interface ExternalIdentifier {
   readonly value: string;
 }
 
+/** Options for `WikidataLookup.enrich`. */
+export interface EnrichOptions {
+  /** The language of the returned terms (label, description, aliases). Defaults to `"en"`. */
+  readonly language?: string;
+}
+
+/** Options for `WikidataLookup.classify`. */
+export interface ClassifyOptions {
+  /**
+   * How many `subclass of` (P279) steps to take above the item's direct
+   * classes: {@link DEFAULT_CLASS_DEPTH} by default, clamped to
+   * `0`–{@link MAX_CLASS_DEPTH}.
+   */
+  readonly maxDepth?: number;
+}
+
+/** Options for `WikidataLookup.resolveArticle` and `WikidataLookup.leadSummary`. */
+export interface ArticleOptions {
+  /** The wiki a bare title is looked up on. Defaults to `DEFAULT_ARTICLE_HOST` (English Wikipedia); ignored for a URL. */
+  readonly host?: string;
+}
+
+/** The Wikidata item a wiki article is linked to. */
+export interface ArticleItem {
+  /** The linked item's id (`Q<digits>`). */
+  readonly qid: string;
+  /** The article's wiki host, such as `"en.wikipedia.org"`. */
+  readonly host: string;
+  /** The article's title after normalisation and after following a redirect. */
+  readonly title: string;
+}
+
 /**
  * Wikidata Match contract. Each method returns a (possibly empty) list of
  * candidate matches, and fails on the typed channel for a bad input
@@ -129,11 +192,65 @@ export class WikidataLookup extends Context.Service<
     /**
      * Fetch the selected enrichment facts for a **confirmed** QID: the
      * item itself, then its curated external identifiers, dates and
-     * images, each a {@link Reconciliation.WikidataFact} tagged by kind.
-     * Returns `null` when the item is absent upstream; fails
-     * `InvalidQuery` for a non-QID input.
+     * images, each a {@link Reconciliation.WikidataFact} tagged by kind,
+     * and its terms in `options.language` with its sitelinks. Returns
+     * `None` when the item is absent upstream; fails `InvalidQuery` for a
+     * non-QID input or a malformed language.
      */
-    readonly enrich: (qid: string) => Effect.Effect<Option.Option<WikidataFacts>, LookupError>;
+    readonly enrich: (
+      qid: string,
+      options?: EnrichOptions,
+    ) => Effect.Effect<Option.Option<WikidataFacts>, LookupError>;
+    /**
+     * Fetch the item's statements for each of `properties`, whatever
+     * their datatype, as {@link StatementFact}s (see
+     * `Reconciliation.statementFacts` for what is kept). Returns `None`
+     * when the item is absent upstream; fails `InvalidQuery` for a non-QID
+     * or a malformed property id.
+     */
+    readonly facts: (
+      qid: string,
+      properties: readonly string[],
+    ) => Effect.Effect<Option.Option<readonly StatementFact[]>, LookupError>;
+    /**
+     * Find which of `classes` the item is an instance of, and how near
+     * each is: walks the item's `instance of` (P31) classes, then
+     * `subclass of` (P279) level by level, following preferred and normal
+     * statements only. Each level is one batched `wbgetentities` fetch
+     * (50 ids per request), not a query-service call. Returns each class
+     * reached, at the depth it was first reached, nearest first (ties in
+     * the order of `classes`); empty when none is reached or the item is
+     * absent. Stops once every class is found, after `options.maxDepth`
+     * steps, or when a level has nothing new to follow; a level follows at
+     * most {@link MAX_CLASSES_PER_LEVEL} classes. Fails `InvalidQuery` for
+     * a non-QID item or class.
+     */
+    readonly classify: (
+      qid: string,
+      classes: readonly string[],
+      options?: ClassifyOptions,
+    ) => Effect.Effect<readonly ClassMatch[], LookupError>;
+    /**
+     * Resolve a wiki article (a URL, or a title on `options.host`; see
+     * `parseArticleReference`) to the Wikidata item it is linked to,
+     * following a redirect. Returns `None` when the page doesn't exist or
+     * is linked to no item; fails `InvalidQuery` for an unusable reference.
+     */
+    readonly resolveArticle: (
+      article: string,
+      options?: ArticleOptions,
+    ) => Effect.Effect<Option.Option<ArticleItem>, LookupError>;
+    /**
+     * Fetch an article's lead section as plain text, with its URL,
+     * revision id and linked item, for storing with CC BY-SA attribution
+     * (see `Action.getLeadExtract`). Takes the same references as
+     * `resolveArticle`. Returns `None` when the page doesn't exist or has
+     * no lead text.
+     */
+    readonly leadSummary: (
+      article: string,
+      options?: ArticleOptions,
+    ) => Effect.Effect<Option.Option<Action.LeadExtract>, LookupError>;
   }
 >()("effect-wikimedia/WikidataLookup") {}
 
@@ -158,6 +275,25 @@ function toLookupFailed(error: Core.WikimediaError): LookupFailed {
         description: `unexpected invalid request building the wikidata query (${kind}: ${value})`,
       }),
   });
+}
+
+/** Validates an item id, failing {@link InvalidQuery} (`"identifier"`) for anything else. */
+function requireQid(qid: string): Effect.Effect<string, InvalidQuery> {
+  return Effect.fromOption(
+    normaliseQid(qid),
+    () => new InvalidQuery({ kind: "identifier", value: qid }),
+  );
+}
+
+/** Parses an article reference, failing {@link InvalidQuery} (`"article"`) when it is unusable. */
+function requireArticle(
+  article: string,
+  options?: ArticleOptions,
+): Effect.Effect<ArticleReference, InvalidQuery> {
+  return Effect.fromOption(
+    parseArticleReference(article, options?.host),
+    () => new InvalidQuery({ kind: "article", value: article }),
+  );
 }
 
 // ── Service implementation ────────────────────────────────────────────
@@ -198,7 +334,19 @@ const makeWikidataLookup = Effect.fnUntraced(function* () {
         limit: MAX_CANDIDATES,
       }),
     );
-    return hits.flatMap(hitToCandidate);
+    const candidates = Arr.flatMap(hits, hitToCandidate);
+    if (Arr.isReadonlyArrayEmpty(candidates)) return candidates;
+    // One batched claims fetch fills each candidate's `instanceOf`.
+    const entities = yield* run(
+      Wikidata.getEntities(
+        WIKIDATA_HOST,
+        Arr.dedupe(Arr.map(candidates, (candidate) => candidate.qid)),
+        { props: ["claims"] },
+      ),
+    );
+    return Arr.map(candidates, (candidate) =>
+      withInstanceOf(candidate, R.get(entities, candidate.qid)),
+    );
   });
 
   const searchByIdentifier = Effect.fn("WikidataLookup.searchByIdentifier")(function* (
@@ -242,25 +390,159 @@ const makeWikidataLookup = Effect.fnUntraced(function* () {
     );
   });
 
-  const enrich = Effect.fn("WikidataLookup.enrich")(function* (qid: string) {
-    const checked = normaliseQid(qid);
-    if (Option.isNone(checked)) {
-      return yield* new InvalidQuery({ kind: "identifier", value: qid });
-    }
-    const validated = checked.value;
-    // Single confirmed item; `validated` is the already-validated QID.
-    const entities = yield* run(
-      Wikidata.getEntities(WIKIDATA_HOST, [validated], {
-        languages: [DEFAULT_LANGUAGE],
-        props: ENTITY_PROPS,
-      }),
+  /** Fetches the items `ids` (validated QIDs) with the `props` facets. */
+  const fetchItems = (
+    ids: readonly string[],
+    props: readonly string[],
+    languages?: readonly string[],
+  ) =>
+    run(
+      Wikidata.getEntities(
+        WIKIDATA_HOST,
+        ids,
+        languages === undefined ? { props } : { props, languages },
+      ),
     );
-    return Option.map(Option.fromUndefinedOr(entities[validated]), (item) =>
-      normaliseFacts(item, validated),
+
+  const enrich = Effect.fn("WikidataLookup.enrich")(function* (
+    qid: string,
+    options?: EnrichOptions,
+  ) {
+    const validated = yield* requireQid(qid);
+    const requested = options?.language ?? DEFAULT_TERMS_LANGUAGE;
+    const language = yield* Effect.fromOption(
+      normaliseLanguageCode(requested),
+      () => new InvalidQuery({ kind: "language", value: requested }),
+    );
+    const entities = yield* fetchItems([validated], ENRICH_PROPS, [language]);
+    return Option.map(R.get(entities, validated), (item) =>
+      normaliseFacts(item, validated, language),
     );
   });
 
-  return { searchByLabel, searchByIdentifier, enrich } as const;
+  const facts = Effect.fn("WikidataLookup.facts")(function* (
+    qid: string,
+    properties: readonly string[],
+  ) {
+    const validated = yield* requireQid(qid);
+    const propertyIds = yield* Effect.forEach(
+      properties,
+      (property) =>
+        Effect.fromOption(
+          normalisePropertyId(property),
+          () => new InvalidQuery({ kind: "property", value: property }),
+        ),
+      { concurrency: 1 },
+    );
+    const entities = yield* fetchItems([validated], ["claims"]);
+    return Option.map(R.get(entities, validated), (item) =>
+      statementFacts(item, Arr.dedupe(propertyIds)),
+    );
+  });
+
+  const classify = Effect.fn("WikidataLookup.classify")(function* (
+    qid: string,
+    classes: readonly string[],
+    options?: ClassifyOptions,
+  ) {
+    const validated = yield* requireQid(qid);
+    const targets = Arr.dedupe(yield* Effect.forEach(classes, requireQid, { concurrency: 1 }));
+    if (Arr.isReadonlyArrayEmpty(targets)) return Arr.empty<ClassMatch>();
+    const maxDepth = Math.min(
+      Math.max(Math.trunc(options?.maxDepth ?? DEFAULT_CLASS_DEPTH), 0),
+      MAX_CLASS_DEPTH,
+    );
+    const root = yield* fetchItems([validated], ["claims"]);
+    const direct = Option.match(R.get(root, validated), {
+      onNone: () => Arr.empty<string>(),
+      onSome: (item) => itemValues(item, "P31"),
+    });
+    const wanted = HashSet.fromIterable(targets);
+    const firstLevel = Arr.take(direct, MAX_CLASSES_PER_LEVEL);
+
+    /** Records the wanted classes in `frontier`, then follows P279 a level up until done. */
+    const walk = (
+      frontier: readonly string[],
+      visited: HashSet.HashSet<string>,
+      depth: number,
+      found: HashMap.HashMap<string, number>,
+    ): Effect.Effect<HashMap.HashMap<string, number>, LookupFailed> => {
+      const matched = Arr.reduce(frontier, found, (acc, cls) =>
+        HashSet.has(wanted, cls) && !HashMap.has(acc, cls) ? HashMap.set(acc, cls, depth) : acc,
+      );
+      if (
+        Arr.isReadonlyArrayEmpty(frontier) ||
+        HashMap.size(matched) === targets.length ||
+        depth >= maxDepth
+      ) {
+        return Effect.succeed(matched);
+      }
+      return Effect.flatMap(fetchItems(frontier, ["claims"]), (level) => {
+        const next = Arr.take(
+          Arr.filter(
+            Arr.dedupe(
+              Arr.flatMap(frontier, (cls) =>
+                Option.match(R.get(level, cls), {
+                  onNone: () => Arr.empty<string>(),
+                  onSome: (item) => itemValues(item, "P279"),
+                }),
+              ),
+            ),
+            (cls) => !HashSet.has(visited, cls),
+          ),
+          MAX_CLASSES_PER_LEVEL,
+        );
+        return walk(next, HashSet.union(visited, HashSet.fromIterable(next)), depth + 1, matched);
+      });
+    };
+
+    const found = yield* walk(
+      firstLevel,
+      HashSet.fromIterable(firstLevel),
+      0,
+      HashMap.empty<string, number>(),
+    );
+    return Arr.sort(
+      Arr.filterMap(targets, (cls) =>
+        Option.match(HashMap.get(found, cls), {
+          onNone: () => Result.failVoid,
+          onSome: (depth) => Result.succeed<ClassMatch>({ qid: cls, depth }),
+        }),
+      ),
+      Order.mapInput(Order.Number, (match: ClassMatch) => match.depth),
+    );
+  });
+
+  const resolveArticle = Effect.fn("WikidataLookup.resolveArticle")(function* (
+    article: string,
+    options?: ArticleOptions,
+  ) {
+    const reference = yield* requireArticle(article, options);
+    const link = yield* run(Action.getWikibaseItem(reference.host, reference.title));
+    return Option.map(link, (found): ArticleItem => ({
+      qid: found.itemId,
+      host: reference.host,
+      title: found.title,
+    }));
+  });
+
+  const leadSummary = Effect.fn("WikidataLookup.leadSummary")(function* (
+    article: string,
+    options?: ArticleOptions,
+  ) {
+    const reference = yield* requireArticle(article, options);
+    return yield* run(Action.getLeadExtract(reference.host, reference.title));
+  });
+
+  return {
+    searchByLabel,
+    searchByIdentifier,
+    enrich,
+    facts,
+    classify,
+    resolveArticle,
+    leadSummary,
+  } as const;
 });
 
 /**

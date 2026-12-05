@@ -11,8 +11,8 @@
  *   per-wiki host validation, the typed error family, and the polite-UA /
  *   `maxlag` / retry-after etiquette every surface module builds on.
  * - **`Action`** — the Action API (`/w/api.php`): page wikitext, page
- *   metadata, search, and the `parse` endpoint's typed sections / links /
- *   categories / templates.
+ *   metadata, search, the `parse` endpoint's typed sections / links /
+ *   categories / templates, and a page's Wikidata item and plain-text lead.
  * - **`Rest`** — the Core REST API / Parsoid surface (`/w/rest.php/v1/...`):
  *   parsed HTML for a title or revision, typed page/revision metadata.
  * - **`Commons`** — Commons file info and `Special:FilePath` URL
@@ -34,8 +34,10 @@
  *   only Node-only exports; the pipelines themselves stay runtime-agnostic
  *   over any `Stream<Uint8Array>`.
  * - **`Reconciliation`** — the opinionated layer above the raw clients: resolve
- *   a label or an external identifier to candidate Wikidata items (Match), then
- *   pull the selected facts for a confirmed QID (Enrich). Unlike the surface
+ *   a label, an external identifier or a wiki article to Wikidata items
+ *   (Match), find an item's nearest classes among a caller's set, then pull
+ *   the selected facts, terms or any properties' statements for a confirmed
+ *   QID (Enrich). Unlike the surface
  *   modules it carries *policy* — input validators, curated property
  *   allowlists, and the candidate/fact shapes — so it is the one namespace here
  *   with an opinion about how you should reconcile. Everything below it stays
