@@ -1,50 +1,27 @@
 /**
  * Unit tests for the Action surface (`src/action.ts`): wikitext fetch, page
  * metadata, search, and `parse` (sections/links/categories/templates). The
- * network is stubbed at `FetchHttpClient.Fetch` — no live network anywhere
+ * network is stubbed with `Core.WikimediaClient.layerTest` — no live network anywhere
  * in this suite.
  *
  * @module tests/action
  */
 
-import { layer } from "@effect/vitest";
+import { it } from "@effect/vitest";
 import { assertInstanceOf } from "@effect/vitest/utils";
-import { expect } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
 import * as Str from "effect/String";
 import * as TestClock from "effect/testing/TestClock";
-import { FetchHttpClient } from "effect/http";
 import { Action, Core, Wikitext } from "../src/index.ts";
+import { stubClient } from "./helpers/client.ts";
 
-interface StubRoute {
-  readonly status: number;
-  readonly body: unknown;
-}
-
-/** Routes by the first key that is a substring of the request URL — query param order isn't deterministic. */
-const stubRouter = (routes: Record<string, StubRoute>) => {
-  const urls: string[] = [];
-  const fetch: typeof globalThis.fetch = async (input, init) => {
-    const request = new Request(input, init);
-    urls.push(request.url);
-    return Arr.findFirst(R.keys(routes), (k) => request.url.includes(k)).pipe(
-      Option.flatMap((key) => R.get(routes, key)),
-      Option.match({
-        onNone: () => Response.json({}, { status: 200 }),
-        onSome: (route) => Response.json(route.body, { status: route.status }),
-      }),
-    );
-  };
-  return { urls, provideFetch: Effect.provideService(FetchHttpClient.Fetch, fetch) };
-};
-
-layer(Core.wikimediaLayer)("Action.getWikitext", (it) => {
+describe("Action.getWikitext", () => {
   it.effect("extracts the main slot's wikitext, revision id, and timestamp", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = stubRouter({
+      const { urls, provideClient } = stubClient({
         "action=query": {
           status: 200,
           body: {
@@ -72,7 +49,7 @@ layer(Core.wikimediaLayer)("Action.getWikitext", (it) => {
         },
       });
       const result = yield* Action.getWikitext("en.wikipedia.org", "Douglas Adams").pipe(
-        provideFetch,
+        provideClient,
       );
       expect(result).toEqual(
         Option.some({
@@ -91,14 +68,14 @@ layer(Core.wikimediaLayer)("Action.getWikitext", (it) => {
 
   it.effect("returns None for a missing page", () =>
     Effect.gen(function* () {
-      const { provideFetch } = stubRouter({
+      const { provideClient } = stubClient({
         "action=query": {
           status: 200,
           body: { query: { pages: { "-1": { ns: 0, title: "Nonexistent", missing: "" } } } },
         },
       });
       const result = yield* Action.getWikitext("en.wikipedia.org", "Nonexistent").pipe(
-        provideFetch,
+        provideClient,
       );
       expect(result).toEqual(Option.none());
     }),
@@ -106,9 +83,9 @@ layer(Core.wikimediaLayer)("Action.getWikitext", (it) => {
 
   it.effect("rejects a blank title before any request", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = stubRouter({});
+      const { urls, provideClient } = stubClient({});
       assertInstanceOf(
-        yield* Effect.flip(Action.getWikitext("en.wikipedia.org", "   ").pipe(provideFetch)),
+        yield* Effect.flip(Action.getWikitext("en.wikipedia.org", "   ").pipe(provideClient)),
         Core.InvalidRequest,
       );
       expect(urls).toEqual([]);
@@ -119,9 +96,9 @@ layer(Core.wikimediaLayer)("Action.getWikitext", (it) => {
     "rejects the relative-path title %j before any request",
     (title) =>
       Effect.gen(function* () {
-        const { urls, provideFetch } = stubRouter({});
+        const { urls, provideClient } = stubClient({});
         assertInstanceOf(
-          yield* Effect.flip(Action.getWikitext("en.wikipedia.org", title).pipe(provideFetch)),
+          yield* Effect.flip(Action.getWikitext("en.wikipedia.org", title).pipe(provideClient)),
           Core.InvalidRequest,
         );
         expect(urls).toEqual([]);
@@ -134,17 +111,17 @@ layer(Core.wikimediaLayer)("Action.getWikitext", (it) => {
     "rejects the lone-surrogate title %j before any request, from every title-taking function",
     (title) =>
       Effect.gen(function* () {
-        const { urls, provideFetch } = stubRouter({});
+        const { urls, provideClient } = stubClient({});
         assertInstanceOf(
-          yield* Effect.flip(Action.getWikitext("en.wikipedia.org", title).pipe(provideFetch)),
+          yield* Effect.flip(Action.getWikitext("en.wikipedia.org", title).pipe(provideClient)),
           Core.InvalidRequest,
         );
         assertInstanceOf(
-          yield* Effect.flip(Action.getPageMetadata("en.wikipedia.org", title).pipe(provideFetch)),
+          yield* Effect.flip(Action.getPageMetadata("en.wikipedia.org", title).pipe(provideClient)),
           Core.InvalidRequest,
         );
         assertInstanceOf(
-          yield* Effect.flip(Action.parsePage("en.wikipedia.org", title).pipe(provideFetch)),
+          yield* Effect.flip(Action.parsePage("en.wikipedia.org", title).pipe(provideClient)),
           Core.InvalidRequest,
         );
         expect(urls).toEqual([]);
@@ -156,17 +133,17 @@ layer(Core.wikimediaLayer)("Action.getWikitext", (it) => {
     "rejects the illegal-character title %j before any request, from every title-taking function",
     (title) =>
       Effect.gen(function* () {
-        const { urls, provideFetch } = stubRouter({});
+        const { urls, provideClient } = stubClient({});
         assertInstanceOf(
-          yield* Effect.flip(Action.getWikitext("en.wikipedia.org", title).pipe(provideFetch)),
+          yield* Effect.flip(Action.getWikitext("en.wikipedia.org", title).pipe(provideClient)),
           Core.InvalidRequest,
         );
         assertInstanceOf(
-          yield* Effect.flip(Action.getPageMetadata("en.wikipedia.org", title).pipe(provideFetch)),
+          yield* Effect.flip(Action.getPageMetadata("en.wikipedia.org", title).pipe(provideClient)),
           Core.InvalidRequest,
         );
         assertInstanceOf(
-          yield* Effect.flip(Action.parsePage("en.wikipedia.org", title).pipe(provideFetch)),
+          yield* Effect.flip(Action.parsePage("en.wikipedia.org", title).pipe(provideClient)),
           Core.InvalidRequest,
         );
         expect(urls).toEqual([]);
@@ -175,7 +152,7 @@ layer(Core.wikimediaLayer)("Action.getWikitext", (it) => {
 
   it.effect("reaches a sister-project host such as Wiktionary", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = stubRouter({
+      const { urls, provideClient } = stubClient({
         "action=query": {
           status: 200,
           body: {
@@ -197,7 +174,7 @@ layer(Core.wikimediaLayer)("Action.getWikitext", (it) => {
           },
         },
       });
-      const result = yield* Action.getWikitext("en.wiktionary.org", "cat").pipe(provideFetch);
+      const result = yield* Action.getWikitext("en.wiktionary.org", "cat").pipe(provideClient);
       expect(Option.map(result, (page) => page.wikitext)).toEqual(Option.some("==English=="));
       expect(urls[0]).toMatch(/^https:\/\/en\.wiktionary\.org\/w\/api\.php\?/);
     }),
@@ -205,10 +182,10 @@ layer(Core.wikimediaLayer)("Action.getWikitext", (it) => {
 
   it.effect("rejects an invalid host before any request", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = stubRouter({});
+      const { urls, provideClient } = stubClient({});
       assertInstanceOf(
         yield* Effect.flip(
-          Action.getWikitext("evil.example.com", "Douglas Adams").pipe(provideFetch),
+          Action.getWikitext("evil.example.com", "Douglas Adams").pipe(provideClient),
         ),
         Core.InvalidRequest,
       );
@@ -217,10 +194,10 @@ layer(Core.wikimediaLayer)("Action.getWikitext", (it) => {
   );
 });
 
-layer(Core.wikimediaLayer)("Action.getPageMetadata", (it) => {
+describe("Action.getPageMetadata", () => {
   it.effect("extracts identity and bookkeeping fields", () =>
     Effect.gen(function* () {
-      const { provideFetch } = stubRouter({
+      const { provideClient } = stubClient({
         "prop=info": {
           status: 200,
           body: {
@@ -242,7 +219,7 @@ layer(Core.wikimediaLayer)("Action.getPageMetadata", (it) => {
         },
       });
       const result = yield* Action.getPageMetadata("en.wikipedia.org", "Douglas Adams").pipe(
-        provideFetch,
+        provideClient,
       );
       expect(result).toEqual(
         Option.some({
@@ -261,7 +238,7 @@ layer(Core.wikimediaLayer)("Action.getPageMetadata", (it) => {
 
   it.effect("drops a non-https fullurl rather than trusting it", () =>
     Effect.gen(function* () {
-      const { provideFetch } = stubRouter({
+      const { provideClient } = stubClient({
         "prop=info": {
           status: 200,
           body: {
@@ -269,7 +246,7 @@ layer(Core.wikimediaLayer)("Action.getPageMetadata", (it) => {
           },
         },
       });
-      const result = yield* Action.getPageMetadata("en.wikipedia.org", "X").pipe(provideFetch);
+      const result = yield* Action.getPageMetadata("en.wikipedia.org", "X").pipe(provideClient);
       expect(Option.flatMap(result, (page) => page.fullUrl)).toEqual(Option.none());
       expect(Option.isSome(result)).toBe(true);
     }),
@@ -277,11 +254,11 @@ layer(Core.wikimediaLayer)("Action.getPageMetadata", (it) => {
 
   it.effect("returns None for a missing page", () =>
     Effect.gen(function* () {
-      const { provideFetch } = stubRouter({
+      const { provideClient } = stubClient({
         "prop=info": { status: 200, body: { query: { pages: { "-1": { missing: "" } } } } },
       });
       expect(
-        yield* Action.getPageMetadata("en.wikipedia.org", "Nonexistent").pipe(provideFetch),
+        yield* Action.getPageMetadata("en.wikipedia.org", "Nonexistent").pipe(provideClient),
       ).toEqual(Option.none());
     }),
   );
@@ -292,7 +269,7 @@ layer(Core.wikimediaLayer)("Action.getPageMetadata", (it) => {
   // requests, sends each flag as `""`).
   it.effect("returns None for a title the API reports as invalid", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = stubRouter({
+      const { urls, provideClient } = stubClient({
         "prop=info": {
           status: 200,
           body: {
@@ -310,7 +287,7 @@ layer(Core.wikimediaLayer)("Action.getPageMetadata", (it) => {
         },
       });
       expect(
-        yield* Action.getPageMetadata("en.wikipedia.org", "Talk:../Foo").pipe(provideFetch),
+        yield* Action.getPageMetadata("en.wikipedia.org", "Talk:../Foo").pipe(provideClient),
       ).toEqual(Option.none());
       expect(urls).toHaveLength(1);
     }),
@@ -318,23 +295,23 @@ layer(Core.wikimediaLayer)("Action.getPageMetadata", (it) => {
 
   it.effect("returns None for an existing special page", () =>
     Effect.gen(function* () {
-      const { provideFetch } = stubRouter({
+      const { provideClient } = stubClient({
         "prop=info": {
           status: 200,
           body: { query: { pages: { "-1": { ns: -1, title: "Special:Random", special: "" } } } },
         },
       });
       expect(
-        yield* Action.getPageMetadata("en.wikipedia.org", "Special:Random").pipe(provideFetch),
+        yield* Action.getPageMetadata("en.wikipedia.org", "Special:Random").pipe(provideClient),
       ).toEqual(Option.none());
     }),
   );
 });
 
-layer(Core.wikimediaLayer)("Action.search", (it) => {
+describe("Action.search", () => {
   it.effect("parses hits and collapses the result to the requested limit", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = stubRouter({
+      const { urls, provideClient } = stubClient({
         "list=search": {
           status: 200,
           body: {
@@ -352,7 +329,7 @@ layer(Core.wikimediaLayer)("Action.search", (it) => {
         },
       });
       const result = yield* Action.search("en.wikipedia.org", "Douglas Adams", { limit: 5 }).pipe(
-        provideFetch,
+        provideClient,
       );
       expect(result).toEqual([
         {
@@ -368,18 +345,18 @@ layer(Core.wikimediaLayer)("Action.search", (it) => {
 
   it.effect("returns an empty list when there are no matches (not an error)", () =>
     Effect.gen(function* () {
-      const { provideFetch } = stubRouter({
+      const { provideClient } = stubClient({
         "list=search": { status: 200, body: { query: { search: [] } } },
       });
-      expect(yield* Action.search("en.wikipedia.org", "zzz").pipe(provideFetch)).toEqual([]);
+      expect(yield* Action.search("en.wikipedia.org", "zzz").pipe(provideClient)).toEqual([]);
     }),
   );
 
   it.effect("rejects a blank query before any request", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = stubRouter({});
+      const { urls, provideClient } = stubClient({});
       assertInstanceOf(
-        yield* Effect.flip(Action.search("en.wikipedia.org", "   ").pipe(provideFetch)),
+        yield* Effect.flip(Action.search("en.wikipedia.org", "   ").pipe(provideClient)),
         Core.InvalidRequest,
       );
       expect(urls).toEqual([]);
@@ -387,10 +364,10 @@ layer(Core.wikimediaLayer)("Action.search", (it) => {
   );
 });
 
-layer(Core.wikimediaLayer)("Action.parsePage", (it) => {
+describe("Action.parsePage", () => {
   it.effect("extracts sections, links, categories, and templates", () =>
     Effect.gen(function* () {
-      const { provideFetch } = stubRouter({
+      const { provideClient } = stubClient({
         "action=parse": {
           status: 200,
           body: {
@@ -409,7 +386,7 @@ layer(Core.wikimediaLayer)("Action.parsePage", (it) => {
         },
       });
       const result = yield* Action.parsePage("en.wikipedia.org", "Douglas Adams").pipe(
-        provideFetch,
+        provideClient,
       );
       expect(result).toEqual(
         Option.some({
@@ -430,7 +407,7 @@ layer(Core.wikimediaLayer)("Action.parsePage", (it) => {
   // `linkAnchor` when it equals `anchor`. No live network.
   it.effect("reads the tocdata table of contents and requests it rather than sections", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = stubRouter({
+      const { urls, provideClient } = stubClient({
         "action=parse": {
           status: 200,
           body: {
@@ -470,7 +447,7 @@ layer(Core.wikimediaLayer)("Action.parsePage", (it) => {
         },
       });
       const result = yield* Action.parsePage("en.wikipedia.org", "Douglas Adams").pipe(
-        provideFetch,
+        provideClient,
       );
       expect(Option.map(result, (page) => page.sections)).toEqual(
         Option.some([
@@ -489,17 +466,17 @@ layer(Core.wikimediaLayer)("Action.parsePage", (it) => {
 
   it.effect("returns None when the endpoint has no parse result", () =>
     Effect.gen(function* () {
-      const { provideFetch } = stubRouter({
+      const { provideClient } = stubClient({
         "action=parse": { status: 200, body: { error: { code: "missingtitle" } } },
       });
-      expect(yield* Action.parsePage("en.wikipedia.org", "Nonexistent").pipe(provideFetch)).toEqual(
-        Option.none(),
-      );
+      expect(
+        yield* Action.parsePage("en.wikipedia.org", "Nonexistent").pipe(provideClient),
+      ).toEqual(Option.none());
     }),
   );
 });
 
-layer(Core.wikimediaLayer)("Action.getRedirectAliases", (it) => {
+describe("Action.getRedirectAliases", () => {
   // The `formatversion=1` shape dewiki's siteinfo answers with, cut down.
   const dewikiMagicWords = {
     query: {
@@ -516,10 +493,10 @@ layer(Core.wikimediaLayer)("Action.getRedirectAliases", (it) => {
 
   it.effect("collects the redirect magic word's spellings and asks only for magicwords", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = stubRouter({
+      const { urls, provideClient } = stubClient({
         "meta=siteinfo": { status: 200, body: dewikiMagicWords },
       });
-      const aliases = yield* Action.getRedirectAliases("de.wikipedia.org").pipe(provideFetch);
+      const aliases = yield* Action.getRedirectAliases("de.wikipedia.org").pipe(provideClient);
       expect(aliases).toEqual(["#WEITERLEITUNG", "#REDIRECT"]);
       const url = new URL(urls[0]);
       expect(url.host).toBe("de.wikipedia.org");
@@ -530,10 +507,10 @@ layer(Core.wikimediaLayer)("Action.getRedirectAliases", (it) => {
 
   it.effect("feeds Wikitext.redirectTarget so a localised redirect is recognised", () =>
     Effect.gen(function* () {
-      const { provideFetch } = stubRouter({
+      const { provideClient } = stubClient({
         "meta=siteinfo": { status: 200, body: dewikiMagicWords },
       });
-      const aliases = yield* Action.getRedirectAliases("de.wikipedia.org").pipe(provideFetch);
+      const aliases = yield* Action.getRedirectAliases("de.wikipedia.org").pipe(provideClient);
       const doc = Wikitext.parse("#weiterleitung [[Berlin]]");
       expect(Wikitext.redirectTarget(doc)).toEqual(Option.none());
       expect(Wikitext.redirectTarget(doc, { aliases })).toEqual(Option.some("Berlin"));
@@ -542,7 +519,7 @@ layer(Core.wikimediaLayer)("Action.getRedirectAliases", (it) => {
 
   it.effect("drops unusable values and returns nothing without a redirect entry", () =>
     Effect.gen(function* () {
-      const { provideFetch } = stubRouter({
+      const { provideClient } = stubClient({
         "meta=siteinfo": {
           status: 200,
           body: {
@@ -558,7 +535,7 @@ layer(Core.wikimediaLayer)("Action.getRedirectAliases", (it) => {
           },
         },
       });
-      expect(yield* Action.getRedirectAliases("de.wikipedia.org").pipe(provideFetch)).toEqual([
+      expect(yield* Action.getRedirectAliases("de.wikipedia.org").pipe(provideClient)).toEqual([
         "#UMLEITUNG",
       ]);
       expect(Action.normaliseRedirectAliases({})).toEqual([]);
@@ -579,11 +556,11 @@ layer(Core.wikimediaLayer)("Action.getRedirectAliases", (it) => {
 
   it.effect("fails with RequestFailed when the magic-word list is not an array", () =>
     Effect.gen(function* () {
-      const { provideFetch } = stubRouter({
+      const { provideClient } = stubClient({
         "meta=siteinfo": { status: 200, body: { query: { magicwords: { redirect: "#R" } } } },
       });
       assertInstanceOf(
-        yield* Effect.flip(Action.getRedirectAliases("de.wikipedia.org").pipe(provideFetch)),
+        yield* Effect.flip(Action.getRedirectAliases("de.wikipedia.org").pipe(provideClient)),
         Core.RequestFailed,
       );
     }),
@@ -591,9 +568,9 @@ layer(Core.wikimediaLayer)("Action.getRedirectAliases", (it) => {
 
   it.effect("fails with InvalidRequest for a host outside the allowed set", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = stubRouter({});
+      const { urls, provideClient } = stubClient({});
       assertInstanceOf(
-        yield* Effect.flip(Action.getRedirectAliases("evil.example.com").pipe(provideFetch)),
+        yield* Effect.flip(Action.getRedirectAliases("evil.example.com").pipe(provideClient)),
         Core.InvalidRequest,
       );
       expect(urls).toEqual([]);
@@ -601,7 +578,7 @@ layer(Core.wikimediaLayer)("Action.getRedirectAliases", (it) => {
   );
 });
 
-layer(Core.wikimediaLayer)("Action.getHiddenLinkPrefixes", (it) => {
+describe("Action.getHiddenLinkPrefixes", () => {
   // The `formatversion=1` shape dewiki's siteinfo answers with, cut down.
   const dewikiSiteinfo = {
     query: {
@@ -632,10 +609,11 @@ layer(Core.wikimediaLayer)("Action.getHiddenLinkPrefixes", (it) => {
     "collects the File and Category names, their aliases and the interlanguage prefixes",
     () =>
       Effect.gen(function* () {
-        const { urls, provideFetch } = stubRouter({
+        const { urls, provideClient } = stubClient({
           "meta=siteinfo": { status: 200, body: dewikiSiteinfo },
         });
-        const prefixes = yield* Action.getHiddenLinkPrefixes("de.wikipedia.org").pipe(provideFetch);
+        const prefixes =
+          yield* Action.getHiddenLinkPrefixes("de.wikipedia.org").pipe(provideClient);
         expect(prefixes).toEqual([
           "File",
           "Datei",
@@ -656,11 +634,11 @@ layer(Core.wikimediaLayer)("Action.getHiddenLinkPrefixes", (it) => {
 
   it.effect("feeds Wikitext.stripToText so localised file, category and language links drop", () =>
     Effect.gen(function* () {
-      const { provideFetch } = stubRouter({
+      const { provideClient } = stubClient({
         "meta=siteinfo": { status: 200, body: dewikiSiteinfo },
       });
       const hiddenLinkPrefixes =
-        yield* Action.getHiddenLinkPrefixes("de.wikipedia.org").pipe(provideFetch);
+        yield* Action.getHiddenLinkPrefixes("de.wikipedia.org").pipe(provideClient);
       const doc = Wikitext.parse(
         "Berlin[[Datei:B.jpg|mini|Brandenburger Tor]] ist eine [[Stadt]].[[Kategorie:Ort]][[fr:Berlin]]",
       );
@@ -670,7 +648,7 @@ layer(Core.wikimediaLayer)("Action.getHiddenLinkPrefixes", (it) => {
 
   it.effect("drops unusable values and returns nothing for an error response", () =>
     Effect.gen(function* () {
-      const { provideFetch } = stubRouter({
+      const { provideClient } = stubClient({
         "meta=siteinfo": {
           status: 200,
           body: {
@@ -682,7 +660,7 @@ layer(Core.wikimediaLayer)("Action.getHiddenLinkPrefixes", (it) => {
           },
         },
       });
-      expect(yield* Action.getHiddenLinkPrefixes("de.wikipedia.org").pipe(provideFetch)).toEqual([
+      expect(yield* Action.getHiddenLinkPrefixes("de.wikipedia.org").pipe(provideClient)).toEqual([
         "Kat",
       ]);
       expect(Action.normaliseHiddenLinkPrefixes({})).toEqual([]);
@@ -701,9 +679,9 @@ layer(Core.wikimediaLayer)("Action.getHiddenLinkPrefixes", (it) => {
 
   it.effect("fails with InvalidRequest for a host outside the allowed set", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = stubRouter({});
+      const { urls, provideClient } = stubClient({});
       assertInstanceOf(
-        yield* Effect.flip(Action.getHiddenLinkPrefixes("evil.example.com").pipe(provideFetch)),
+        yield* Effect.flip(Action.getHiddenLinkPrefixes("evil.example.com").pipe(provideClient)),
         Core.InvalidRequest,
       );
       expect(urls).toEqual([]);
@@ -711,7 +689,7 @@ layer(Core.wikimediaLayer)("Action.getHiddenLinkPrefixes", (it) => {
   );
 });
 
-layer(Core.wikimediaLayer)("Action.getSiteTextConfig", (it) => {
+describe("Action.getSiteTextConfig", () => {
   // A cut-down dewiki siteinfo answer to all four `siprop`s at once.
   const dewiki = {
     query: {
@@ -727,8 +705,10 @@ layer(Core.wikimediaLayer)("Action.getSiteTextConfig", (it) => {
 
   it.effect("gets both values in one request, as the two single calls normalise them", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = stubRouter({ "meta=siteinfo": { status: 200, body: dewiki } });
-      const config = yield* Action.getSiteTextConfig("de.wikipedia.org").pipe(provideFetch);
+      const { urls, provideClient } = stubClient({
+        "meta=siteinfo": { status: 200, body: dewiki },
+      });
+      const config = yield* Action.getSiteTextConfig("de.wikipedia.org").pipe(provideClient);
       expect(config).toEqual({
         hiddenLinkPrefixes: ["File", "Datei", "Category", "Kategorie", "Bild", "fr"],
         redirectAliases: ["#WEITERLEITUNG", "#REDIRECT"],
@@ -744,9 +724,9 @@ layer(Core.wikimediaLayer)("Action.getSiteTextConfig", (it) => {
 
   it.effect("feeds both Wikitext queries", () =>
     Effect.gen(function* () {
-      const { provideFetch } = stubRouter({ "meta=siteinfo": { status: 200, body: dewiki } });
+      const { provideClient } = stubClient({ "meta=siteinfo": { status: 200, body: dewiki } });
       const { hiddenLinkPrefixes, redirectAliases } =
-        yield* Action.getSiteTextConfig("de.wikipedia.org").pipe(provideFetch);
+        yield* Action.getSiteTextConfig("de.wikipedia.org").pipe(provideClient);
       const doc = Wikitext.parse("#weiterleitung [[Berlin]] [[Datei:x.jpg|thumb|Bild]]");
       expect(Wikitext.redirectTarget(doc, { aliases: redirectAliases })).toEqual(
         Option.some("Berlin"),
@@ -763,18 +743,18 @@ layer(Core.wikimediaLayer)("Action.getSiteTextConfig", (it) => {
           hiddenLinkPrefixes: [],
           redirectAliases: [],
         });
-        const { provideFetch } = stubRouter({
+        const { provideClient } = stubClient({
           "meta=siteinfo": { status: 200, body: { query: { magicwords: { redirect: "#R" } } } },
         });
         assertInstanceOf(
-          yield* Effect.flip(Action.getSiteTextConfig("de.wikipedia.org").pipe(provideFetch)),
+          yield* Effect.flip(Action.getSiteTextConfig("de.wikipedia.org").pipe(provideClient)),
           Core.RequestFailed,
         );
       }),
   );
 });
 
-layer(Core.wikimediaLayer)("Action.SiteTextConfigCache", (it) => {
+describe("Action.SiteTextConfigCache", () => {
   const dewiki = {
     query: {
       namespaces: { "6": { id: 6, canonical: "File", "*": "Datei" } },
@@ -782,14 +762,11 @@ layer(Core.wikimediaLayer)("Action.SiteTextConfigCache", (it) => {
     },
   };
 
-  /** A fetch that answers each request with the next of `statuses` (the last repeats), counting calls. */
+  /** A stub client answering each request with the next of `statuses` (the last repeats), recording URLs. */
   const countingFetch = (...statuses: readonly number[]) => {
-    const urls: string[] = [];
-    const fetch: typeof globalThis.fetch = async (input, init) => {
-      const status = statuses[Math.min(urls.length, statuses.length - 1)] ?? 200;
-      urls.push(new Request(input, init).url);
-      return Response.json(status === 200 ? dewiki : {}, { status });
-    };
+    const { urls, provideClient } = stubClient({
+      "": statuses.map((status) => ({ status, body: status === 200 ? dewiki : {} })),
+    });
     return {
       urls,
       provide: <A, E, R>(
@@ -797,7 +774,7 @@ layer(Core.wikimediaLayer)("Action.SiteTextConfigCache", (it) => {
       ) =>
         Action.makeSiteTextConfigCache({ timeToLive: "1 hour" }).pipe(
           Effect.flatMap(use),
-          Effect.provideService(FetchHttpClient.Fetch, fetch),
+          provideClient,
         ),
     };
   };
@@ -904,10 +881,10 @@ const page = (fields: {
   readonly extract?: string;
 }) => ({ query: { pages: { "1": { title: "X", ...fields } } } });
 
-layer(Core.wikimediaLayer)("Action.getWikibaseItem", (it) => {
+describe("Action.getWikibaseItem", () => {
   it.effect("follows a redirect and returns the target page's item", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = stubRouter({
+      const { urls, provideClient } = stubClient({
         "prop=pageprops": {
           status: 200,
           body: {
@@ -924,7 +901,7 @@ layer(Core.wikimediaLayer)("Action.getWikibaseItem", (it) => {
           },
         },
       });
-      const link = yield* Action.getWikibaseItem("en.wikipedia.org", "UK").pipe(provideFetch);
+      const link = yield* Action.getWikibaseItem("en.wikipedia.org", "UK").pipe(provideClient);
       expect(link).toEqual(
         Option.some({ pageId: Option.some(31717), title: "United Kingdom", itemId: "Q145" }),
       );
@@ -941,10 +918,10 @@ layer(Core.wikimediaLayer)("Action.getWikibaseItem", (it) => {
   });
 });
 
-layer(Core.wikimediaLayer)("Action.getLeadExtract", (it) => {
+describe("Action.getLeadExtract", () => {
   it.effect("returns the trimmed plain-text lead with its URL, revision and item", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = stubRouter({
+      const { urls, provideClient } = stubClient({
         "prop=extracts": {
           status: 200,
           body: {
@@ -963,7 +940,7 @@ layer(Core.wikimediaLayer)("Action.getLeadExtract", (it) => {
         },
       });
       const lead = yield* Action.getLeadExtract("en.wikipedia.org", "Douglas Adams").pipe(
-        provideFetch,
+        provideClient,
       );
       expect(lead).toEqual(
         Option.some({

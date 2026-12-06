@@ -48,6 +48,7 @@ import * as Match from "effect/Match";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
+import * as R from "effect/Record";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -793,49 +794,6 @@ const fromHttpClientError = (error: HttpClientError.HttpClientError): RequestFai
   });
 
 /**
- * Shared client contract every HTTP surface module (`Action`, `Rest`,
- * `Commons`, `Wikidata`, `Sparql`) depends on. `getJson` decodes a JSON body
- * through a caller-supplied lenient schema; `getText` reads a raw text body (the REST/Parsoid HTML
- * endpoints return `text/html`, not JSON). Both apply the UA policy, the
- * `maxlag` parameter, the Action API's `origin=*` (which makes those
- * requests anonymous; see {@link WikimediaRequest}), and
- * {@link withMaxlagRetry} automatically — callers
- * never see a transient maxlag/rate-limit signal unless retries exhaust.
- */
-export class WikimediaClient extends Context.Service<
-  WikimediaClient,
-  {
-    /**
-     * Sends a GET for `request` and decodes the JSON body through `schema`.
-     * Fails with {@link InvalidRequest} for a host outside the allowed
-     * families, {@link RateLimited} for a `429` / `503` or a `maxlag` error
-     * body once `retry` (default {@link RetryPolicy}) is exhausted, and
-     * {@link RequestFailed} for any other non-2xx status, a transport error,
-     * a body that does not match `schema`, or an attempt that outlasts
-     * {@link RequestTimeout}.
-     */
-    readonly getJson: <S extends Schema.Top>(
-      request: WikimediaRequest,
-      schema: S,
-      retry?: RetryOptions,
-    ) => Effect.Effect<S["Type"], WikimediaError, S["DecodingServices"]>;
-    /**
-     * Sends a GET for `request` and returns the raw body as text, undecoded
-     * (the REST/Parsoid HTML endpoints answer `text/html`). Fails with
-     * {@link InvalidRequest} for a host outside the allowed families,
-     * {@link RateLimited} for a `429` / `503` once `retry` (default
-     * {@link RetryPolicy}) is exhausted, and {@link RequestFailed} for any
-     * other non-2xx status, a transport error, or an attempt that outlasts
-     * {@link RequestTimeout}.
-     */
-    readonly getText: (
-      request: WikimediaRequest,
-      retry?: RetryOptions,
-    ) => Effect.Effect<string, WikimediaError>;
-  }
->()("effect-wikimedia/Client") {}
-
-/**
  * Normalises `request.host`, failing with {@link InvalidRequest} for a host
  * outside the allowed Wikimedia families.
  */
@@ -878,10 +836,7 @@ const send = <A, R>(
 /**
  * Builds the {@link WikimediaClient} service over an `HttpClient`, sending
  * the {@link UserAgent} in context at build time as both `User-Agent` and
- * `Api-User-Agent`. Wrapped by
- * {@link wikimediaClientLayer} (tests drive with a stubbed client) and
- * {@link wikimediaLayer} (production, over `FetchHttpClient`); not exported
- * because both layers live in this module.
+ * `Api-User-Agent`. Wrapped by {@link WikimediaClient.layer}.
  */
 const makeWikimediaClient = Effect.fnUntraced(function* () {
   const baseClient = yield* HttpClient.HttpClient;
@@ -983,23 +938,209 @@ const makeWikimediaClient = Effect.fnUntraced(function* () {
 });
 
 /**
- * {@link WikimediaClient} layer over whatever `HttpClient` is in context.
- * The production graph supplies `FetchHttpClient` (see
- * {@link wikimediaLayer}); a test supplies a stubbed fetch under the same
- * `FetchHttpClient` slot. Sets the `User-Agent` and `Api-User-Agent`
- * headers to the {@link UserAgent} in context when the layer is built
- * ({@link USER_AGENT} if none is provided).
+ * One response {@link WikimediaClient.layerTest} answers a request with.
+ */
+export interface WikimediaTestResponse {
+  /** The HTTP status; `200` when omitted. */
+  readonly status?: number;
+  /**
+   * The body, encoded as JSON. Ignored when {@link WikimediaTestResponse.text}
+   * is set; omit both for an empty body.
+   */
+  readonly body?: unknown;
+  /**
+   * A raw text body, sent as is with `content-type: text/html; charset=utf-8`
+   * unless {@link WikimediaTestResponse.headers} sets one (the REST/Parsoid
+   * HTML endpoints).
+   */
+  readonly text?: string;
+  /** Response headers, such as `retry-after`; they override the default `content-type`. */
+  readonly headers?: Readonly<Record<string, string>>;
+}
+
+/**
+ * The responses {@link WikimediaClient.layerTest} answers with. Either a
+ * record keyed by URL substring, where the first key (in insertion order)
+ * that the request URL contains answers, an array answering its responses
+ * one per request and then repeating the last, and an unmatched request
+ * answers `404` with an empty body (an empty-string key matches every URL,
+ * so it serves as a fallback); or a function from the outgoing `Request` to
+ * its response.
+ */
+export type WikimediaTestRoutes =
+  | Readonly<Record<string, WikimediaTestResponse | ReadonlyArray<WikimediaTestResponse>>>
+  | ((request: Request) => WikimediaTestResponse);
+
+/**
+ * Options for {@link WikimediaClient.layerTest}.
+ */
+export interface WikimediaTestOptions {
+  /**
+   * Called with each request as it reaches the wire, after the client has
+   * added its headers and query parameters, so a test can assert on the
+   * URLs and `User-Agent` sent.
+   */
+  readonly onRequest?: (request: Request) => void;
+}
+
+/** The {@link WikimediaTestResponse} as a fetch `Response`. */
+const toResponse = (route: WikimediaTestResponse): Response => {
+  const isText = route.text !== undefined;
+  const headers = {
+    "content-type": isText ? "text/html; charset=utf-8" : "application/json",
+    ...route.headers,
+  };
+  const init = { status: route.status ?? 200, headers };
+  if (isText) return new Response(route.text, init);
+  return route.body === undefined ? new Response(null, init) : Response.json(route.body, init);
+};
+
+const notFound: WikimediaTestResponse = { status: 404 };
+
+/**
+ * A `fetch` answering from `routes`. Each call builds fresh per-route
+ * counters, so a sequence restarts each time the test layer is built.
+ */
+const testFetch = (
+  routes: WikimediaTestRoutes,
+  options?: WikimediaTestOptions,
+): typeof globalThis.fetch => {
+  const answered = MutableHashMap.empty<string, number>();
+  const route = (request: Request): WikimediaTestResponse => {
+    if (P.isFunction(routes)) return routes(request);
+    return Option.match(
+      Arr.findFirst(R.keys(routes), (key) => request.url.includes(key)),
+      {
+        onNone: () => notFound,
+        onSome: (key) => {
+          const answer = routes[key];
+          if (!Arr.isArray(answer)) return answer;
+          const index = Option.getOrElse(MutableHashMap.get(answered, key), () => 0);
+          MutableHashMap.set(answered, key, index + 1);
+          return answer[Math.min(index, answer.length - 1)] ?? notFound;
+        },
+      },
+    );
+  };
+  return (input, init) => {
+    const request = new Request(input, init);
+    options?.onRequest?.(request);
+    return Promise.resolve(toResponse(route(request)));
+  };
+};
+
+/**
+ * Shared client contract every HTTP surface module (`Action`, `Rest`,
+ * `Commons`, `Wikidata`, `Sparql`) depends on. `getJson` decodes a JSON body
+ * through a caller-supplied lenient schema; `getText` reads a raw text body (the REST/Parsoid HTML
+ * endpoints return `text/html`, not JSON). Both apply the UA policy, the
+ * `maxlag` parameter, the Action API's `origin=*` (which makes those
+ * requests anonymous; see {@link WikimediaRequest}), and
+ * {@link withMaxlagRetry} automatically — callers
+ * never see a transient maxlag/rate-limit signal unless retries exhaust.
+ */
+export class WikimediaClient extends Context.Service<
+  WikimediaClient,
+  {
+    /**
+     * Sends a GET for `request` and decodes the JSON body through `schema`.
+     * Fails with {@link InvalidRequest} for a host outside the allowed
+     * families, {@link RateLimited} for a `429` / `503` or a `maxlag` error
+     * body once `retry` (default {@link RetryPolicy}) is exhausted, and
+     * {@link RequestFailed} for any other non-2xx status, a transport error,
+     * a body that does not match `schema`, or an attempt that outlasts
+     * {@link RequestTimeout}.
+     */
+    readonly getJson: <S extends Schema.Top>(
+      request: WikimediaRequest,
+      schema: S,
+      retry?: RetryOptions,
+    ) => Effect.Effect<S["Type"], WikimediaError, S["DecodingServices"]>;
+    /**
+     * Sends a GET for `request` and returns the raw body as text, undecoded
+     * (the REST/Parsoid HTML endpoints answer `text/html`). Fails with
+     * {@link InvalidRequest} for a host outside the allowed families,
+     * {@link RateLimited} for a `429` / `503` once `retry` (default
+     * {@link RetryPolicy}) is exhausted, and {@link RequestFailed} for any
+     * other non-2xx status, a transport error, or an attempt that outlasts
+     * {@link RequestTimeout}.
+     */
+    readonly getText: (
+      request: WikimediaRequest,
+      retry?: RetryOptions,
+    ) => Effect.Effect<string, WikimediaError>;
+  }
+>()("effect-wikimedia/Client") {
+  /**
+   * {@link WikimediaClient} layer over whatever `HttpClient` is in context.
+   * Sets the `User-Agent` and `Api-User-Agent` headers to the
+   * {@link UserAgent} in context when the layer is built ({@link USER_AGENT}
+   * if none is provided).
+   */
+  static readonly layer: Layer.Layer<WikimediaClient, never, HttpClient.HttpClient> =
+    Layer.effect(this)(makeWikimediaClient());
+
+  /**
+   * Production {@link WikimediaClient} layer, backed by the global `fetch`
+   * via `FetchHttpClient`. Sets the `User-Agent` and `Api-User-Agent`
+   * headers to the {@link UserAgent} in context when the layer is built; set
+   * yours with
+   * `Core.WikimediaClient.layerFetch.pipe(Layer.provideMerge(Layer.succeed(Core.UserAgent, ua)))`
+   * (see {@link UserAgent} for which form reaches `Dumps.fromHttpRange` too).
+   */
+  static readonly layerFetch: Layer.Layer<WikimediaClient> = this.layer.pipe(
+    Layer.provide(FetchHttpClient.layer),
+  );
+
+  /**
+   * The real {@link WikimediaClient} over a `fetch` that answers from
+   * `routes` (see {@link WikimediaTestRoutes}) and never reaches the
+   * network, for testing code that depends on the client. The client's own
+   * policy still runs: host validation, headers, `maxlag`, status
+   * classification, retries (under the {@link RetryPolicy} in context) and
+   * decoding.
+   *
+   * @example
+   * ```ts
+   * import * as Effect from "effect/Effect";
+   * import { Core } from "@thomasfosterau/effect-wikimedia";
+   *
+   * declare const program: Effect.Effect<void, Core.WikimediaError, Core.WikimediaClient>;
+   *
+   * const offline = program.pipe(
+   *   Effect.provide(
+   *     Core.WikimediaClient.layerTest({
+   *       "action=query": { body: { query: { pages: [] } } },
+   *       "/page/Douglas_Adams/html": { text: "<p>Douglas Adams</p>" },
+   *       "": { status: 503, headers: { "retry-after": "1" } },
+   *     }),
+   *   ),
+   * );
+   * ```
+   */
+  static layerTest(
+    routes: WikimediaTestRoutes,
+    options?: WikimediaTestOptions,
+  ): Layer.Layer<WikimediaClient> {
+    return WikimediaClient.layer.pipe(
+      Layer.provide(FetchHttpClient.layer),
+      Layer.provide(Layer.sync(FetchHttpClient.Fetch)(() => testFetch(routes, options))),
+    );
+  }
+}
+
+/**
+ * {@link WikimediaClient} layer over whatever `HttpClient` is in context: an
+ * alias of {@link WikimediaClient.layer}.
  */
 export const wikimediaClientLayer: Layer.Layer<WikimediaClient, never, HttpClient.HttpClient> =
-  Layer.effect(WikimediaClient)(makeWikimediaClient());
+  WikimediaClient.layer;
 
 /**
  * Production {@link WikimediaClient} layer, backed by the global `fetch` via
- * `FetchHttpClient`. Sets the `User-Agent` and `Api-User-Agent` headers to
- * the {@link UserAgent} in context when the layer is built; set yours with
+ * `FetchHttpClient`: an alias of {@link WikimediaClient.layerFetch}. Set
+ * your `User-Agent` with
  * `Core.wikimediaLayer.pipe(Layer.provideMerge(Layer.succeed(Core.UserAgent, ua)))`
  * (see {@link UserAgent} for which form reaches `Dumps.fromHttpRange` too).
  */
-export const wikimediaLayer: Layer.Layer<WikimediaClient> = wikimediaClientLayer.pipe(
-  Layer.provide(FetchHttpClient.layer),
-);
+export const wikimediaLayer: Layer.Layer<WikimediaClient> = WikimediaClient.layerFetch;

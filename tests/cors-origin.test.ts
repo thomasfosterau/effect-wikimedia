@@ -2,45 +2,38 @@
  * The Action API's anonymous-CORS parameter: every `/w/api.php`
  * request carries exactly one `origin=*`, whichever surface sends it, and
  * REST (`/w/rest.php`) and WDQS requests carry none. Drives each surface
- * through the real `Core.wikimediaClientLayer` over a stubbed
- * `FetchHttpClient.Fetch` and reads the URLs that reach the wire; no live
- * network.
+ * through the real client over `Core.WikimediaClient.layerTest` and reads
+ * the URLs that reach the wire; no live network.
  *
  * @module tests/cors-origin
  */
 
-import { layer } from "@effect/vitest";
-import { expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { FetchHttpClient } from "effect/http";
 import { Action, Commons, Core, Reconciliation, Rest, Sparql, Wikidata } from "../src/index.ts";
+import { provideLayer } from "./helpers/client.ts";
 
 /**
- * The real client and the Reconciliation lookup over it, shared by every test
- * in this file; each test supplies its own fetch stub through `sentUrls`.
- */
-const clientLayer = Reconciliation.wikidataLookupClientLayer.pipe(
-  Layer.provideMerge(Core.wikimediaLayer),
-);
-
-/**
- * Runs `program` over the real client and a fetch stub that answers every
- * request with an empty JSON object, and returns the URLs it was asked for.
+ * Runs `program` over the real client and Reconciliation lookup, answering
+ * every request with an empty JSON object, and returns the URLs it was asked
+ * for.
  */
 const sentUrls = <A, E>(
   program: Effect.Effect<A, E, Core.WikimediaClient | Reconciliation.WikidataLookup>,
-): Effect.Effect<readonly URL[], never, Core.WikimediaClient | Reconciliation.WikidataLookup> =>
+): Effect.Effect<readonly URL[]> =>
   Effect.gen(function* () {
     const urls: URL[] = [];
-    const fetch: typeof globalThis.fetch = (input, init) => {
-      urls.push(new URL(new Request(input, init).url));
-      return Promise.resolve(
-        new Response("{}", { status: 200, headers: { "content-type": "application/json" } }),
-      );
-    };
-    yield* program.pipe(Effect.provideService(FetchHttpClient.Fetch, fetch), Effect.exit);
+    const client = Core.WikimediaClient.layerTest(
+      { "": { body: {} } },
+      { onRequest: (request) => urls.push(new URL(request.url)) },
+    );
+    yield* program.pipe(
+      provideLayer(Reconciliation.wikidataLookupClientLayer.pipe(Layer.provideMerge(client))),
+      Effect.exit,
+    );
     return urls;
   });
 
@@ -51,7 +44,7 @@ const expectAnonymousCors = (urls: readonly URL[], count: number) => {
   expect(urls.map((url) => url.searchParams.getAll("origin"))).toEqual(Arr.replicate(["*"], count));
 };
 
-layer(clientLayer)("Action API requests (/w/api.php)", (it) => {
+describe("Action API requests (/w/api.php)", () => {
   it.effect("send origin=* from Action", () =>
     Effect.gen(function* () {
       expectAnonymousCors(
@@ -164,7 +157,7 @@ layer(clientLayer)("Action API requests (/w/api.php)", (it) => {
   );
 });
 
-layer(clientLayer)("REST and WDQS requests", (it) => {
+describe("REST and WDQS requests", () => {
   it.effect("carry no origin parameter", () =>
     Effect.gen(function* () {
       const urls = yield* sentUrls(

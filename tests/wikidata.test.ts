@@ -2,8 +2,8 @@
  * Unit tests for the Wikidata surface (`src/wikidata.ts`): the fixture
  * round-trip (a recorded item with every datavalue kind, incl. an unknown
  * datatype, decodes → typed access), `wbgetentities` batching / 50-id
- * chunking, and `wbsearchentities`. The network is stubbed at
- * `FetchHttpClient.Fetch` — no live network anywhere in this suite.
+ * chunking, and `wbsearchentities`. The network is stubbed with
+ * `Core.WikimediaClient.layerTest` — no live network anywhere in this suite.
  *
  * @module tests/wikidata
  */
@@ -15,33 +15,18 @@ import { assertInstanceOf } from "@effect/vitest/utils";
 import { describe, expect } from "vite-plus/test";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient } from "effect/http";
 import { Core, Wikidata } from "../src/index.ts";
 import { expectDefined } from "./helpers/narrow.ts";
 import { readFixtureJson } from "./helpers/fixtures.ts";
+import { stubClient } from "./helpers/client.ts";
 
-/** JSON text ↔ a JSON value, through the Schema JSON codec. */
-const Json = Schema.fromJsonString(Schema.Json);
-
-/** A fetch stub that dispatches on the Action `action` param, recording every URL. */
-const stubWikidata = (handler: (url: URL) => Schema.Json) => {
-  const urls: string[] = [];
-  const fetch: typeof globalThis.fetch = async (input, init) => {
-    const request = new Request(input, init);
-    urls.push(request.url);
-    const body = handler(new URL(request.url));
-    return new Response(Schema.encodeSync(Json)(body), {
-      status: 200,
-      headers: { "content-type": "application/json" },
-    });
-  };
-  return { urls, provideFetch: Effect.provideService(FetchHttpClient.Fetch, fetch) };
-};
+/** A stub client that answers each request with `handler`'s JSON body for its URL, recording every URL. */
+const stubWikidata = (handler: (url: URL) => Schema.Json) =>
+  stubClient((request) => ({ body: handler(new URL(request.url)) }));
 
 // ── Typed narrowing helpers (keep each assertion flat) ───────────────────
 
@@ -292,142 +277,133 @@ describe("Wikidata maps keyed by a response's __proto__", () => {
 
 // ── Fixture round-trip: decode → typed access ────────────────────────────
 
-/** Stubs Wikidata to serve the recorded fixture, returning the requested URLs and the fetch provider. */
+/** Stubs Wikidata to serve the recorded fixture, returning the requested URLs and the client provider. */
 const loadFixtureStub = Effect.fnUntraced(function* () {
   const fixture = yield* readFixtureJson("wikidata-q42.json");
-  const { urls, provideFetch } = stubWikidata(() => fixture);
-  return { urls, provideFetch };
+  const { urls, provideClient } = stubWikidata(() => fixture);
+  return { urls, provideClient };
 });
 
-layer(Layer.merge(Core.wikimediaLayer, NodeServices.layer))(
-  "Wikidata.getEntities — recorded fixture round-trip",
-  (it) => {
-    it.effect("decodes the item's identity, labels, descriptions, aliases, and sitelinks", () =>
-      Effect.gen(function* () {
-        const { provideFetch } = yield* loadFixtureStub();
-        const entities = yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(
-          provideFetch,
-        );
-        const item = expectDefined(entities.Q42, "Q42");
-        expect(item.id).toBe("Q42");
-        expect(item.type).toEqual(Option.some("item"));
-        expect(item.labels.en).toBe("Douglas Adams");
-        expect(item.descriptions.en).toContain("science fiction");
-        expect(item.aliases.en).toContain("Douglas Noel Adams");
-        expect(item.sitelinks.enwiki?.title).toBe("Douglas Adams");
-        expect(item.sitelinks.enwiki?.badges).toEqual(["Q17437798"]);
-      }),
-    );
+layer(NodeServices.layer)("Wikidata.getEntities — recorded fixture round-trip", (it) => {
+  it.effect("decodes the item's identity, labels, descriptions, aliases, and sitelinks", () =>
+    Effect.gen(function* () {
+      const { provideClient } = yield* loadFixtureStub();
+      const entities = yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideClient);
+      const item = expectDefined(entities.Q42, "Q42");
+      expect(item.id).toBe("Q42");
+      expect(item.type).toEqual(Option.some("item"));
+      expect(item.labels.en).toBe("Douglas Adams");
+      expect(item.descriptions.en).toContain("science fiction");
+      expect(item.aliases.en).toContain("Douglas Noel Adams");
+      expect(item.sitelinks.enwiki?.title).toBe("Douglas Adams");
+      expect(item.sitelinks.enwiki?.badges).toEqual(["Q17437798"]);
+    }),
+  );
 
-    it.effect("decodes a wikibase-entityid main snak with rank, qualifiers, and references", () =>
-      Effect.gen(function* () {
-        const { provideFetch } = yield* loadFixtureStub();
-        const { Q42 } = yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideFetch);
-        const statement = Q42?.claims.P31?.[0];
-        expect(statement?.rank).toBe("preferred");
-        const value = claimValue(Q42, "P31", "wikibase-entityid");
-        expect(value.id).toBe("Q5");
-        expect(value.entityType).toEqual(Option.some("item"));
-        // Qualifier (P805) and the date-of-birth reference are present and typed.
-        expect(statement?.qualifiers.P805?.[0]).toMatchObject({ _tag: "value" });
-        expect(Q42?.claims.P569?.[0]?.references[0]?.snaks.P248?.[0]).toMatchObject({
-          _tag: "value",
-        });
-      }),
-    );
+  it.effect("decodes a wikibase-entityid main snak with rank, qualifiers, and references", () =>
+    Effect.gen(function* () {
+      const { provideClient } = yield* loadFixtureStub();
+      const { Q42 } = yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideClient);
+      const statement = Q42?.claims.P31?.[0];
+      expect(statement?.rank).toBe("preferred");
+      const value = claimValue(Q42, "P31", "wikibase-entityid");
+      expect(value.id).toBe("Q5");
+      expect(value.entityType).toEqual(Option.some("item"));
+      // Qualifier (P805) and the date-of-birth reference are present and typed.
+      expect(statement?.qualifiers.P805?.[0]).toMatchObject({ _tag: "value" });
+      expect(Q42?.claims.P569?.[0]?.references[0]?.snaks.P248?.[0]).toMatchObject({
+        _tag: "value",
+      });
+    }),
+  );
 
-    it.effect("decodes a time value with precision and calendar model", () =>
-      Effect.gen(function* () {
-        const { provideFetch } = yield* loadFixtureStub();
-        const { Q42 } = yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideFetch);
-        const time = claimValue(Q42, "P569", "time");
-        expect(time.time).toBe("+1952-03-11T00:00:00Z");
-        expect(time.precision).toEqual(Option.some(11));
-        expect(time.calendarModel).toEqual(Option.some("http://www.wikidata.org/entity/Q1985727"));
-      }),
-    );
+  it.effect("decodes a time value with precision and calendar model", () =>
+    Effect.gen(function* () {
+      const { provideClient } = yield* loadFixtureStub();
+      const { Q42 } = yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideClient);
+      const time = claimValue(Q42, "P569", "time");
+      expect(time.time).toBe("+1952-03-11T00:00:00Z");
+      expect(time.precision).toEqual(Option.some(11));
+      expect(time.calendarModel).toEqual(Option.some("http://www.wikidata.org/entity/Q1985727"));
+    }),
+  );
 
-    it.effect("decodes a globecoordinate value", () =>
-      Effect.gen(function* () {
-        const { provideFetch } = yield* loadFixtureStub();
-        const { Q42 } = yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideFetch);
-        const coord = claimValue(Q42, "P625", "globecoordinate");
-        expect(Option.getOrNull(coord.latitude)).toBeCloseTo(52.2053);
-        expect(Option.getOrNull(coord.longitude)).toBeCloseTo(0.1218);
-        expect(coord.altitude).toEqual(Option.none());
-        expect(coord.globe).toEqual(Option.some("http://www.wikidata.org/entity/Q2"));
-      }),
-    );
+  it.effect("decodes a globecoordinate value", () =>
+    Effect.gen(function* () {
+      const { provideClient } = yield* loadFixtureStub();
+      const { Q42 } = yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideClient);
+      const coord = claimValue(Q42, "P625", "globecoordinate");
+      expect(Option.getOrNull(coord.latitude)).toBeCloseTo(52.2053);
+      expect(Option.getOrNull(coord.longitude)).toBeCloseTo(0.1218);
+      expect(coord.altitude).toEqual(Option.none());
+      expect(coord.globe).toEqual(Option.some("http://www.wikidata.org/entity/Q2"));
+    }),
+  );
 
-    it.effect("decodes a quantity value with unit and bounds (raw decimal strings)", () =>
-      Effect.gen(function* () {
-        const { provideFetch } = yield* loadFixtureStub();
-        const { Q42 } = yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideFetch);
-        const quantity = claimValue(Q42, "P2048", "quantity");
-        expect(quantity.amount).toBe("+1.96");
-        expect(quantity.unit).toEqual(Option.some("http://www.wikidata.org/entity/Q11573"));
-        expect(quantity.upperBound).toEqual(Option.some("+1.97"));
-        expect(quantity.lowerBound).toEqual(Option.some("+1.95"));
-      }),
-    );
+  it.effect("decodes a quantity value with unit and bounds (raw decimal strings)", () =>
+    Effect.gen(function* () {
+      const { provideClient } = yield* loadFixtureStub();
+      const { Q42 } = yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideClient);
+      const quantity = claimValue(Q42, "P2048", "quantity");
+      expect(quantity.amount).toBe("+1.96");
+      expect(quantity.unit).toEqual(Option.some("http://www.wikidata.org/entity/Q11573"));
+      expect(quantity.upperBound).toEqual(Option.some("+1.97"));
+      expect(quantity.lowerBound).toEqual(Option.some("+1.95"));
+    }),
+  );
 
-    it.effect("decodes a monolingualtext value", () =>
-      Effect.gen(function* () {
-        const { provideFetch } = yield* loadFixtureStub();
-        const { Q42 } = yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideFetch);
-        const text = claimValue(Q42, "P1813", "monolingualtext");
-        expect(text.text).toBe("Douglas Adams");
-        expect(text.language).toEqual(Option.some("en"));
-      }),
-    );
+  it.effect("decodes a monolingualtext value", () =>
+    Effect.gen(function* () {
+      const { provideClient } = yield* loadFixtureStub();
+      const { Q42 } = yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideClient);
+      const text = claimValue(Q42, "P1813", "monolingualtext");
+      expect(text.text).toBe("Douglas Adams");
+      expect(text.language).toEqual(Option.some("en"));
+    }),
+  );
 
-    it.effect("splits a string datavalue by datatype: external-id vs plain string", () =>
-      Effect.gen(function* () {
-        const { provideFetch } = yield* loadFixtureStub();
-        const { Q42 } = yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideFetch);
-        // P214 (VIAF) has datatype external-id → external-id member.
-        expect(claimValue(Q42, "P214", "external-id").value).toBe("113230702");
-        // P18 (image, commonsMedia) and P856 (url) are plain string members.
-        expect(claimValue(Q42, "P18", "string").value).toBe("Douglas adams portrait cropped.jpg");
-        expect(claimValue(Q42, "P856", "string").value).toBe("https://douglasadams.com");
-      }),
-    );
+  it.effect("splits a string datavalue by datatype: external-id vs plain string", () =>
+    Effect.gen(function* () {
+      const { provideClient } = yield* loadFixtureStub();
+      const { Q42 } = yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideClient);
+      // P214 (VIAF) has datatype external-id → external-id member.
+      expect(claimValue(Q42, "P214", "external-id").value).toBe("113230702");
+      // P18 (image, commonsMedia) and P856 (url) are plain string members.
+      expect(claimValue(Q42, "P18", "string").value).toBe("Douglas adams portrait cropped.jpg");
+      expect(claimValue(Q42, "P856", "string").value).toBe("https://douglasadams.com");
+    }),
+  );
 
-    it.effect("decodes somevalue and novalue snaks", () =>
-      Effect.gen(function* () {
-        const { provideFetch } = yield* loadFixtureStub();
-        const { Q42 } = yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideFetch);
-        expect(Q42?.claims.P1477?.[0]?.mainsnak).toMatchObject({ _tag: "somevalue" });
-        expect(Q42?.claims.P40?.[0]?.mainsnak).toMatchObject({ _tag: "novalue" });
-      }),
-    );
+  it.effect("decodes somevalue and novalue snaks", () =>
+    Effect.gen(function* () {
+      const { provideClient } = yield* loadFixtureStub();
+      const { Q42 } = yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideClient);
+      expect(Q42?.claims.P1477?.[0]?.mainsnak).toMatchObject({ _tag: "somevalue" });
+      expect(Q42?.claims.P40?.[0]?.mainsnak).toMatchObject({ _tag: "novalue" });
+    }),
+  );
 
-    it.effect(
-      "degrades an unknown datatype to a typed Unknown member (never a decode failure)",
-      () =>
-        Effect.gen(function* () {
-          const { provideFetch } = yield* loadFixtureStub();
-          const { Q42 } = yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(
-            provideFetch,
-          );
-          const unknown = claimValue(Q42, "P9999", "unknown");
-          expect(unknown.type).toEqual(Option.some("future-datatype-not-yet-modelled"));
-          // The raw payload is preserved for inspection.
-          expect(unknown.value).toEqual({ some: "shape", the: "decoder", does: "not know" });
-        }),
-    );
-  },
-);
+  it.effect("degrades an unknown datatype to a typed Unknown member (never a decode failure)", () =>
+    Effect.gen(function* () {
+      const { provideClient } = yield* loadFixtureStub();
+      const { Q42 } = yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideClient);
+      const unknown = claimValue(Q42, "P9999", "unknown");
+      expect(unknown.type).toEqual(Option.some("future-datatype-not-yet-modelled"));
+      // The raw payload is preserved for inspection.
+      expect(unknown.value).toEqual({ some: "shape", the: "decoder", does: "not know" });
+    }),
+  );
+});
 
 // ── Batching / 50-id chunking ────────────────────────────────────────────
 
-layer(Core.wikimediaLayer)("Wikidata.getEntities — batching", (it) => {
+describe("Wikidata.getEntities — batching", () => {
   it.effect("validates ids before any request and fails InvalidRequest on a bad id", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = stubWikidata(() => ({ entities: {} }));
+      const { urls, provideClient } = stubWikidata(() => ({ entities: {} }));
       assertInstanceOf(
         yield* Effect.flip(
-          Wikidata.getEntities("www.wikidata.org", ["Q42", "not-an-id"]).pipe(provideFetch),
+          Wikidata.getEntities("www.wikidata.org", ["Q42", "not-an-id"]).pipe(provideClient),
         ),
         Core.InvalidRequest,
       );
@@ -439,13 +415,13 @@ layer(Core.wikimediaLayer)("Wikidata.getEntities — batching", (it) => {
     Effect.gen(function* () {
       const ids = Array.from({ length: 60 }, (_, i) => `Q${i + 1}`);
       // Echo each requested id as a minimal present entity.
-      const { urls, provideFetch } = stubWikidata((url) => {
+      const { urls, provideClient } = stubWikidata((url) => {
         const requested = (url.searchParams.get("ids") ?? "").split("|").filter(Boolean);
         return {
           entities: R.fromEntries(Arr.map(requested, (id) => [id, { id, type: "item" }])),
         };
       });
-      const result = yield* Wikidata.getEntities("www.wikidata.org", ids).pipe(provideFetch);
+      const result = yield* Wikidata.getEntities("www.wikidata.org", ids).pipe(provideClient);
       expect(R.keys(result)).toHaveLength(60);
       expect(result.Q1?.id).toBe("Q1");
       expect(result.Q60?.id).toBe("Q60");
@@ -458,11 +434,11 @@ layer(Core.wikimediaLayer)("Wikidata.getEntities — batching", (it) => {
 
   it.effect("omits an entity Wikidata flags as missing", () =>
     Effect.gen(function* () {
-      const { provideFetch } = stubWikidata(() => ({
+      const { provideClient } = stubWikidata(() => ({
         entities: { Q1: { id: "Q1", type: "item" }, Q999999999: { id: "Q999999999", missing: "" } },
       }));
       const result = yield* Wikidata.getEntities("www.wikidata.org", ["Q1", "Q999999999"]).pipe(
-        provideFetch,
+        provideClient,
       );
       expect(result.Q1).toBeDefined();
       expect(result.Q999999999).toBeUndefined();
@@ -483,15 +459,15 @@ const echoEntities = () =>
 const requestedIds = (urls: readonly string[]) =>
   Arr.map(urls, (url) => (new URL(url).searchParams.get("ids") ?? "").split("|"));
 
-layer(Core.wikimediaLayer)("Wikidata.getEntity — batching", (it) => {
+describe("Wikidata.getEntity — batching", () => {
   it.effect("sends concurrent lookups as one request, each id once", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = echoEntities();
+      const { urls, provideClient } = echoEntities();
       const items = yield* Effect.forEach(
         ["Q1", "q2", "Q3", "Q1"],
-        (id) => Wikidata.getEntity("www.wikidata.org", id).pipe(provideFetch),
+        (id) => Wikidata.getEntity("www.wikidata.org", id),
         { concurrency: "unbounded" },
-      );
+      ).pipe(provideClient);
       expect(
         Arr.map(
           items,
@@ -504,20 +480,19 @@ layer(Core.wikimediaLayer)("Wikidata.getEntity — batching", (it) => {
 
   it.effect("sends at most 50 ids per request", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = echoEntities();
+      const { urls, provideClient } = echoEntities();
       const ids = Array.from({ length: 60 }, (_, i) => `Q${i + 1}`);
-      yield* Effect.forEach(
-        ids,
-        (id) => Wikidata.getEntity("www.wikidata.org", id).pipe(provideFetch),
-        { concurrency: "unbounded", discard: true },
-      );
+      yield* Effect.forEach(ids, (id) => Wikidata.getEntity("www.wikidata.org", id), {
+        concurrency: "unbounded",
+        discard: true,
+      }).pipe(provideClient);
       expect(Arr.map(requestedIds(urls), (group) => group.length)).toEqual([50, 10]);
     }),
   );
 
   it.effect("keeps lookups with different hosts or facets in separate requests", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = echoEntities();
+      const { urls, provideClient } = echoEntities();
       yield* Effect.all(
         [
           Wikidata.getEntity("www.wikidata.org", "Q1"),
@@ -526,14 +501,14 @@ layer(Core.wikimediaLayer)("Wikidata.getEntity — batching", (it) => {
           Wikidata.getEntity("test.wikidata.org", "Q4"),
         ],
         { concurrency: "unbounded" },
-      ).pipe(provideFetch);
+      ).pipe(provideClient);
       expect(urls).toHaveLength(4);
     }),
   );
 
   it.effect("returns None for an entity Wikidata flags as missing", () =>
     Effect.gen(function* () {
-      const { provideFetch } = stubWikidata(() => ({
+      const { provideClient } = stubWikidata(() => ({
         entities: { Q1: { id: "Q1", type: "item" }, Q999999999: { id: "Q999999999", missing: "" } },
       }));
       const [present, missing] = yield* Effect.all(
@@ -542,7 +517,7 @@ layer(Core.wikimediaLayer)("Wikidata.getEntity — batching", (it) => {
           Wikidata.getEntity("www.wikidata.org", "Q999999999"),
         ],
         { concurrency: "unbounded" },
-      ).pipe(provideFetch);
+      ).pipe(provideClient);
       expect(Option.isSome(present)).toBe(true);
       expect(missing).toEqual(Option.none());
     }),
@@ -550,9 +525,9 @@ layer(Core.wikimediaLayer)("Wikidata.getEntity — batching", (it) => {
 
   it.effect("fails InvalidRequest for a bad id without a request", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = echoEntities();
+      const { urls, provideClient } = echoEntities();
       assertInstanceOf(
-        yield* Effect.flip(Wikidata.getEntity("www.wikidata.org", "not-an-id").pipe(provideFetch)),
+        yield* Effect.flip(Wikidata.getEntity("www.wikidata.org", "not-an-id").pipe(provideClient)),
         Core.InvalidRequest,
       );
       expect(urls).toEqual([]);
@@ -561,12 +536,12 @@ layer(Core.wikimediaLayer)("Wikidata.getEntity — batching", (it) => {
 
   it.effect("fails every lookup in a batch whose request fails", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = stubWikidata(() => ({ entities: "not an object" }));
+      const { urls, provideClient } = stubWikidata(() => ({ entities: "not an object" }));
       const errors = yield* Effect.forEach(
         ["Q1", "Q2"],
         (id) => Effect.flip(Wikidata.getEntity("www.wikidata.org", id)),
         { concurrency: "unbounded" },
-      ).pipe(provideFetch);
+      ).pipe(provideClient);
       expect(Arr.every(errors, P.isTagged("RequestFailed"))).toBe(true);
       expect(urls).toHaveLength(1);
     }),
@@ -575,10 +550,10 @@ layer(Core.wikimediaLayer)("Wikidata.getEntity — batching", (it) => {
 
 // ── wbsearchentities ─────────────────────────────────────────────────────
 
-layer(Core.wikimediaLayer)("Wikidata.searchEntities", (it) => {
+describe("Wikidata.searchEntities", () => {
   it.effect("normalises hits and drops entries whose id is not a valid entity id", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = stubWikidata(() => ({
+      const { urls, provideClient } = stubWikidata(() => ({
         search: [
           {
             id: "Q42",
@@ -590,7 +565,7 @@ layer(Core.wikimediaLayer)("Wikidata.searchEntities", (it) => {
         ],
       }));
       const result = yield* Wikidata.searchEntities("www.wikidata.org", "Douglas Adams").pipe(
-        provideFetch,
+        provideClient,
       );
       expect(result).toEqual([
         {
@@ -608,9 +583,9 @@ layer(Core.wikimediaLayer)("Wikidata.searchEntities", (it) => {
 
   it.effect("rejects a blank query before any request", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = stubWikidata(() => ({}));
+      const { urls, provideClient } = stubWikidata(() => ({}));
       assertInstanceOf(
-        yield* Effect.flip(Wikidata.searchEntities("www.wikidata.org", "   ").pipe(provideFetch)),
+        yield* Effect.flip(Wikidata.searchEntities("www.wikidata.org", "   ").pipe(provideClient)),
         Core.InvalidRequest,
       );
       expect(urls).toEqual([]);
@@ -619,11 +594,11 @@ layer(Core.wikimediaLayer)("Wikidata.searchEntities", (it) => {
 
   it.effect("rejects a malformed language before any request", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = stubWikidata(() => ({}));
+      const { urls, provideClient } = stubWikidata(() => ({}));
       assertInstanceOf(
         yield* Effect.flip(
           Wikidata.searchEntities("www.wikidata.org", "x", { language: "en|junk" }).pipe(
-            provideFetch,
+            provideClient,
           ),
         ),
         Core.InvalidRequest,

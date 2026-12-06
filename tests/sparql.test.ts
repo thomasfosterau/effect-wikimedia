@@ -2,8 +2,8 @@
  * Unit tests for the Sparql surface (`src/sparql.ts`): SPARQL JSON result
  * decoding with correct term typing (uri / literal / typed-literal / bnode),
  * the datatype → Wikibase-vocabulary mapping, the LIMIT-enforcing query
- * helper, and WDQS etiquette (host, UA, no `maxlag`). The network is stubbed
- * at `FetchHttpClient.Fetch` — no live network anywhere in this suite.
+ * helper, and WDQS etiquette (host, UA, no `maxlag`). The network is stubbed with
+ * `Core.WikimediaClient.layerTest` — no live network anywhere in this suite.
  *
  * @module tests/sparql
  */
@@ -14,28 +14,20 @@ import { it, layer } from "@effect/vitest";
 import { assertInstanceOf } from "@effect/vitest/utils";
 import { describe, expect } from "vite-plus/test";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient } from "effect/http";
 import { Core, Sparql } from "../src/index.ts";
 import { readFixtureJson } from "./helpers/fixtures.ts";
+import { stubClient } from "./helpers/client.ts";
 
 const fixture = readFixtureJson("wdqs-results.json");
 
-/** The WDQS client's services plus the Node platform services the fixture is read through. */
-const servicesLayer = Layer.merge(Core.wikimediaLayer, NodeServices.layer);
+/** The Node platform services the fixture is read through. */
+const servicesLayer = NodeServices.layer;
 
-const stubWdqs = (body: Schema.Json) => {
-  const requests: Request[] = [];
-  const fetch: typeof globalThis.fetch = async (input, init) => {
-    const request = new Request(input, init);
-    requests.push(request);
-    return Response.json(body, { status: 200 });
-  };
-  return { requests, provideFetch: Effect.provideService(FetchHttpClient.Fetch, fetch) };
-};
+/** A stub client that answers every request with `body`. */
+const stubWdqs = (body: Schema.Json) => stubClient(() => ({ body }));
 
 const SELECT = "SELECT ?item WHERE { ?item wdt:P31 wd:Q5 } LIMIT 10";
 
@@ -51,8 +43,8 @@ const asLiteral = (term?: Sparql.SparqlTerm): Extract<Sparql.SparqlTerm, { _tag:
 /** Decodes the recorded WDQS fixture into typed results (row 0, row 1). */
 const decodeFixture = () =>
   Effect.gen(function* () {
-    const { provideFetch } = stubWdqs(yield* fixture);
-    const results = yield* Sparql.query(SELECT).pipe(provideFetch);
+    const { provideClient } = stubWdqs(yield* fixture);
+    const results = yield* Sparql.query(SELECT).pipe(provideClient);
     return { results, first: results.bindings[0], second: results.bindings[1] };
   });
 
@@ -74,10 +66,10 @@ describe("Sparql.hasLimitClause", () => {
 layer(servicesLayer)("Sparql.query — LIMIT enforcement", (it) => {
   it.effect("rejects an unbounded query before any request", () =>
     Effect.gen(function* () {
-      const { requests, provideFetch } = stubWdqs(yield* fixture);
+      const { requests, provideClient } = stubWdqs(yield* fixture);
       assertInstanceOf(
         yield* Effect.flip(
-          Sparql.query("SELECT ?item WHERE { ?item wdt:P31 wd:Q5 }").pipe(provideFetch),
+          Sparql.query("SELECT ?item WHERE { ?item wdt:P31 wd:Q5 }").pipe(provideClient),
         ),
         Core.InvalidRequest,
       );
@@ -87,19 +79,19 @@ layer(servicesLayer)("Sparql.query — LIMIT enforcement", (it) => {
 
   it.effect("allows an unbounded query when explicitly opted out", () =>
     Effect.gen(function* () {
-      const { requests, provideFetch } = stubWdqs(yield* fixture);
+      const { requests, provideClient } = stubWdqs(yield* fixture);
       yield* Sparql.query("SELECT ?item WHERE { VALUES ?item { wd:Q42 } }", {
         allowUnbounded: true,
-      }).pipe(provideFetch);
+      }).pipe(provideClient);
       expect(requests).toHaveLength(1);
     }),
   );
 
   it.effect("rejects a blank query", () =>
     Effect.gen(function* () {
-      const { requests, provideFetch } = stubWdqs(yield* fixture);
+      const { requests, provideClient } = stubWdqs(yield* fixture);
       assertInstanceOf(
-        yield* Effect.flip(Sparql.query("   ").pipe(provideFetch)),
+        yield* Effect.flip(Sparql.query("   ").pipe(provideClient)),
         Core.InvalidRequest,
       );
       expect(requests).toHaveLength(0);
@@ -112,8 +104,8 @@ layer(servicesLayer)("Sparql.query — LIMIT enforcement", (it) => {
 layer(servicesLayer)("Sparql.query — recorded fixture, term typing", (it) => {
   it.effect("targets the WDQS endpoint with the polite UA and no maxlag", () =>
     Effect.gen(function* () {
-      const { requests, provideFetch } = stubWdqs(yield* fixture);
-      yield* Sparql.query(SELECT).pipe(provideFetch);
+      const { requests, provideClient } = stubWdqs(yield* fixture);
+      yield* Sparql.query(SELECT).pipe(provideClient);
       const request = requests[0];
       expect(request).toBeDefined();
       const url = new URL(request?.url ?? "");
@@ -240,10 +232,10 @@ layer(servicesLayer)("Sparql.query — ASK", (it) => {
   // The SPARQL 1.1 Query Results JSON Format's ASK form.
   it.effect.each([true, false])("carries an ASK answer of %s through", (answer) =>
     Effect.gen(function* () {
-      const { provideFetch } = stubWdqs({ head: {}, boolean: answer });
+      const { provideClient } = stubWdqs({ head: {}, boolean: answer });
       const results = yield* Sparql.query("ASK { wd:Q42 wdt:P31 wd:Q5 }", {
         allowUnbounded: true,
-      }).pipe(provideFetch);
+      }).pipe(provideClient);
       expect(results).toEqual({ vars: [], bindings: [], boolean: Option.some(answer) });
     }),
   );
