@@ -34,14 +34,18 @@
  */
 
 import * as Arr from "effect/Array";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
+import * as Request from "effect/Request";
+import * as RequestResolver from "effect/RequestResolver";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { InvalidRequest, type RetryOptions, WikimediaClient } from "./core.ts";
+import { InvalidRequest, type RetryOptions, WikimediaClient, type WikimediaError } from "./core.ts";
 
 // ── Branded entity ids (Q / P / L) ───────────────────────────────────────
 
@@ -957,6 +961,36 @@ export interface GetEntitiesOptions {
 
 const DEFAULT_PROPS = ["labels", "descriptions", "aliases", "claims", "sitelinks"] as const;
 
+/** Validates an entity id, failing {@link InvalidRequest} (`"entityId"`) for anything else. */
+const requireEntityId = (id: string): Effect.Effect<EntityId, InvalidRequest> =>
+  Effect.fromOption(parseEntityId(id)).pipe(
+    Effect.mapError(() => new InvalidRequest({ kind: "entityId", value: id })),
+  );
+
+/** The `props` and `languages` parameters for `options`; an empty `languages` means all languages. */
+const facetParams = (options?: GetEntitiesOptions) => ({
+  props: (options?.props ?? DEFAULT_PROPS).join("|"),
+  languages: Arr.join(options?.languages ?? [], "|"),
+});
+
+/** One `wbgetentities` request for `ids` (at most {@link MAX_IDS_PER_REQUEST}, already validated). */
+const wbGetEntitiesRequest = (
+  host: string,
+  ids: readonly string[],
+  props: string,
+  languages: string,
+) => ({
+  host,
+  path: "/w/api.php",
+  params: {
+    action: "wbgetentities",
+    ids: ids.join("|"),
+    props,
+    format: "json",
+    ...(languages === "" ? undefined : { languages }),
+  },
+});
+
 /**
  * Fetches typed Wikidata entities by id via `wbgetentities`, transparently
  * chunking the request at {@link MAX_IDS_PER_REQUEST} ids per call and
@@ -973,35 +1007,14 @@ export const getEntities = Effect.fn("Wikidata.getEntities")(function* (
   options?: GetEntitiesOptions,
   retry?: RetryOptions,
 ) {
-  const validated = yield* Effect.forEach(
-    ids,
-    (id) =>
-      Effect.fromOption(parseEntityId(id)).pipe(
-        Effect.mapError(() => new InvalidRequest({ kind: "entityId", value: id })),
-      ),
-    { concurrency: 1 },
-  );
+  const validated = yield* Effect.forEach(ids, requireEntityId, { concurrency: 1 });
   const client = yield* WikimediaClient;
-  const props = (options?.props ?? DEFAULT_PROPS).join("|");
-  const languages =
-    options?.languages !== undefined && Arr.isReadonlyArrayNonEmpty(options.languages)
-      ? { languages: options.languages.join("|") }
-      : undefined;
+  const { props, languages } = facetParams(options);
   const responses = yield* Effect.forEach(
     Arr.chunksOf(validated, MAX_IDS_PER_REQUEST),
     (group) =>
       client.getJson(
-        {
-          host,
-          path: "/w/api.php",
-          params: {
-            action: "wbgetentities",
-            ids: group.join("|"),
-            props,
-            format: "json",
-            ...languages,
-          },
-        },
+        wbGetEntitiesRequest(host, group, props, languages),
         WbGetEntitiesResponse,
         retry,
       ),
@@ -1009,6 +1022,97 @@ export const getEntities = Effect.fn("Wikidata.getEntities")(function* (
   );
   return Arr.reduce(responses, R.empty<string, WikidataItem>(), (merged, response) =>
     Object.assign(merged, normaliseEntities(response)),
+  );
+});
+
+// ── Batched single-entity lookup ─────────────────────────────────────────
+
+/** One entity looked up through the shared resolver; equal facets and host share a request. */
+class GetEntity extends Request.TaggedClass("GetEntity")<
+  {
+    readonly host: string;
+    readonly id: EntityId;
+    readonly props: string;
+    readonly languages: string;
+    readonly retry: Option.Option<RetryOptions>;
+  },
+  Option.Option<WikidataItem>,
+  WikimediaError,
+  WikimediaClient
+> {}
+
+/**
+ * Resolves concurrent {@link GetEntity} requests with one `wbgetentities`
+ * call per client, host, facet set and retry policy, of at most
+ * {@link MAX_IDS_PER_REQUEST} ids. A failed call fails every request in it.
+ */
+const entityResolver = RequestResolver.makeGrouped<
+  GetEntity,
+  readonly [WikimediaClient["Service"], string, string, string, Option.Option<RetryOptions>]
+>({
+  key: ({ request, context }) =>
+    [
+      Context.get(context, WikimediaClient),
+      request.host,
+      request.props,
+      request.languages,
+      request.retry,
+    ] as const,
+  resolver: (entries, [client, host, props, languages, retry]) =>
+    client
+      .getJson(
+        wbGetEntitiesRequest(
+          host,
+          Arr.dedupe(Arr.map(entries, (entry) => entry.request.id)),
+          props,
+          languages,
+        ),
+        WbGetEntitiesResponse,
+        Option.getOrUndefined(retry),
+      )
+      .pipe(
+        Effect.map(normaliseEntities),
+        Effect.exit,
+        Effect.flatMap((exit) =>
+          Effect.forEach(
+            entries,
+            (entry) =>
+              Request.complete(
+                entry,
+                Exit.map(exit, (items) => R.get(items, entry.request.id)),
+              ),
+            { concurrency: 1, discard: true },
+          ),
+        ),
+      ),
+}).pipe(RequestResolver.batchN(MAX_IDS_PER_REQUEST));
+
+/**
+ * Fetches one typed Wikidata entity by id via `wbgetentities`, batching it
+ * with the other lookups running at the same time: concurrent calls with the
+ * same `host`, `options` and `retry` share one request of up to
+ * {@link MAX_IDS_PER_REQUEST} ids, so running many of them under
+ * `Effect.forEach(…, { concurrency })` costs a request per 50 ids rather than
+ * one per id. The id is validated (`Q`/`P`/`L`) first, failing
+ * {@link InvalidRequest} without a request. Returns `None` when the entity is
+ * absent upstream. A failed request fails every lookup it carried. Use
+ * {@link getEntities} when you already hold the list of ids.
+ */
+export const getEntity = Effect.fn("Wikidata.getEntity")(function* (
+  host: string,
+  id: string,
+  options?: GetEntitiesOptions,
+  retry?: RetryOptions,
+) {
+  const validated = yield* requireEntityId(id);
+  return yield* Effect.request(
+    new GetEntity({
+      host,
+      id: validated,
+      ...facetParams(options),
+      retry: Option.fromUndefinedOr(retry),
+    }),
+    entityResolver,
   );
 });
 

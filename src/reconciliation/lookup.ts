@@ -391,15 +391,18 @@ const makeWikidataLookup = Effect.fnUntraced(function* () {
   });
 
   /** Fetches the items `ids` (validated QIDs) with the `props` facets. */
-  const fetchItems = (
-    ids: readonly string[],
-    props: readonly string[],
-    languages?: readonly string[],
-  ) =>
+  const fetchItems = (ids: readonly string[], props: readonly string[]) =>
+    run(Wikidata.getEntities(WIKIDATA_HOST, ids, { props }));
+
+  /**
+   * Fetches the item `id` (a validated QID) with the `props` facets. Concurrent
+   * calls with the same facets share one batched `wbgetentities` request.
+   */
+  const fetchItem = (id: string, props: readonly string[], languages?: readonly string[]) =>
     run(
-      Wikidata.getEntities(
+      Wikidata.getEntity(
         WIKIDATA_HOST,
-        ids,
+        id,
         languages === undefined ? { props } : { props, languages },
       ),
     );
@@ -414,10 +417,8 @@ const makeWikidataLookup = Effect.fnUntraced(function* () {
       normaliseLanguageCode(requested),
       () => new InvalidQuery({ kind: "language", value: requested }),
     );
-    const entities = yield* fetchItems([validated], ENRICH_PROPS, [language]);
-    return Option.map(R.get(entities, validated), (item) =>
-      normaliseFacts(item, validated, language),
-    );
+    const item = yield* fetchItem(validated, ENRICH_PROPS, [language]);
+    return Option.map(item, (found) => normaliseFacts(found, validated, language));
   });
 
   const facts = Effect.fn("WikidataLookup.facts")(function* (
@@ -434,10 +435,8 @@ const makeWikidataLookup = Effect.fnUntraced(function* () {
         ),
       { concurrency: 1 },
     );
-    const entities = yield* fetchItems([validated], ["claims"]);
-    return Option.map(R.get(entities, validated), (item) =>
-      statementFacts(item, Arr.dedupe(propertyIds)),
-    );
+    const item = yield* fetchItem(validated, ["claims"]);
+    return Option.map(item, (found) => statementFacts(found, Arr.dedupe(propertyIds)));
   });
 
   const classify = Effect.fn("WikidataLookup.classify")(function* (
@@ -452,8 +451,8 @@ const makeWikidataLookup = Effect.fnUntraced(function* () {
       Math.max(Math.trunc(options?.maxDepth ?? DEFAULT_CLASS_DEPTH), 0),
       MAX_CLASS_DEPTH,
     );
-    const root = yield* fetchItems([validated], ["claims"]);
-    const direct = Option.match(R.get(root, validated), {
+    const root = yield* fetchItem(validated, ["claims"]);
+    const direct = Option.match(root, {
       onNone: () => Arr.empty<string>(),
       onSome: (item) => itemValues(item, "P31"),
     });

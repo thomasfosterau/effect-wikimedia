@@ -469,7 +469,7 @@ const queryArticle = Effect.fnUntraced(function* (
       ...params,
     }),
     ArticleResponse,
-    retry ?? DEFAULT_RETRY_OPTIONS,
+    retry,
   );
   return { validTitle, response };
 });
