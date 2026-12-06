@@ -1440,3 +1440,63 @@ layer(stubLookupLayer)("WikidataLookup.leadSummary", (it) => {
     }),
   );
 });
+
+layer(Layer.merge(stubLookupLayer, NodeServices.layer))(
+  "WikidataLookup — batched lookups",
+  (it) => {
+    it.effect("sends concurrent enrich calls as one wbgetentities request", () =>
+      Effect.gen(function* () {
+        const qids = ["Q1", "Q2", "Q3"];
+        const { requests, provideStub } = stubClient({
+          "action=wbgetentities": {
+            body: {
+              entities: R.fromEntries(Arr.map(qids, (qid) => [qid, enrichBody(qid).entities[qid]])),
+            },
+          },
+        });
+        const results = yield* Effect.forEach(qids, (qid) => enrichEffect(provideStub, qid), {
+          concurrency: "unbounded",
+        });
+
+        expect(Arr.map(results, (facts) => Option.map(facts, (f) => f.qid))).toEqual(
+          Arr.map(qids, Option.some),
+        );
+        expect(Arr.map(requests, (r) => r.params?.ids)).toEqual(["Q1|Q2|Q3"]);
+      }),
+    );
+
+    it.effect("keeps lookups with different facets in separate requests", () =>
+      Effect.gen(function* () {
+        const { requests, provideStub } = stubClient({
+          "action=wbgetentities": { body: enrichBody("Q42") },
+        });
+        yield* Effect.all(
+          [
+            enrichEffect(provideStub, "Q42"),
+            Effect.gen(function* () {
+              const lookup = yield* WikidataLookup;
+              return yield* lookup.facts("Q42", ["P569"]);
+            }).pipe(provideStub),
+          ],
+          { concurrency: "unbounded" },
+        );
+        expect(requests).toHaveLength(2);
+      }),
+    );
+
+    it.effect("fails every concurrent enrich call when the shared request fails", () =>
+      Effect.gen(function* () {
+        const { requests, provideStub } = stubClient({
+          "action=wbgetentities": { fail: new Core.RateLimited({ retryAfterSeconds: 60 }) },
+        });
+        const errors = yield* Effect.forEach(
+          ["Q1", "Q2"],
+          (qid) => Effect.flip(enrichEffect(provideStub, qid)),
+          { concurrency: "unbounded" },
+        );
+        expect(Arr.every(errors, P.isTagged("LookupFailed"))).toBe(true);
+        expect(requests).toHaveLength(1);
+      }),
+    );
+  },
+);

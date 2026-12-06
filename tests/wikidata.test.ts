@@ -470,6 +470,109 @@ layer(Core.wikimediaLayer)("Wikidata.getEntities — batching", (it) => {
   );
 });
 
+// ── Batched single-entity lookup ─────────────────────────────────────────
+
+/** A stub that echoes each requested id as a minimal present item, recording every URL. */
+const echoEntities = () =>
+  stubWikidata((url) => {
+    const requested = (url.searchParams.get("ids") ?? "").split("|").filter(Boolean);
+    return { entities: R.fromEntries(Arr.map(requested, (id) => [id, { id, type: "item" }])) };
+  });
+
+/** The `ids` parameter of each recorded request, split. */
+const requestedIds = (urls: readonly string[]) =>
+  Arr.map(urls, (url) => (new URL(url).searchParams.get("ids") ?? "").split("|"));
+
+layer(Core.wikimediaLayer)("Wikidata.getEntity — batching", (it) => {
+  it.effect("sends concurrent lookups as one request, each id once", () =>
+    Effect.gen(function* () {
+      const { urls, provideFetch } = echoEntities();
+      const items = yield* Effect.forEach(
+        ["Q1", "q2", "Q3", "Q1"],
+        (id) => Wikidata.getEntity("www.wikidata.org", id).pipe(provideFetch),
+        { concurrency: "unbounded" },
+      );
+      expect(
+        Arr.map(
+          items,
+          Option.map((item) => item.id),
+        ),
+      ).toEqual(Arr.map(["Q1", "Q2", "Q3", "Q1"], Option.some));
+      expect(requestedIds(urls)).toEqual([["Q1", "Q2", "Q3"]]);
+    }),
+  );
+
+  it.effect("sends at most 50 ids per request", () =>
+    Effect.gen(function* () {
+      const { urls, provideFetch } = echoEntities();
+      const ids = Array.from({ length: 60 }, (_, i) => `Q${i + 1}`);
+      yield* Effect.forEach(
+        ids,
+        (id) => Wikidata.getEntity("www.wikidata.org", id).pipe(provideFetch),
+        { concurrency: "unbounded", discard: true },
+      );
+      expect(Arr.map(requestedIds(urls), (group) => group.length)).toEqual([50, 10]);
+    }),
+  );
+
+  it.effect("keeps lookups with different hosts or facets in separate requests", () =>
+    Effect.gen(function* () {
+      const { urls, provideFetch } = echoEntities();
+      yield* Effect.all(
+        [
+          Wikidata.getEntity("www.wikidata.org", "Q1"),
+          Wikidata.getEntity("www.wikidata.org", "Q2", { props: ["claims"] }),
+          Wikidata.getEntity("www.wikidata.org", "Q3", { languages: ["en"] }),
+          Wikidata.getEntity("test.wikidata.org", "Q4"),
+        ],
+        { concurrency: "unbounded" },
+      ).pipe(provideFetch);
+      expect(urls).toHaveLength(4);
+    }),
+  );
+
+  it.effect("returns None for an entity Wikidata flags as missing", () =>
+    Effect.gen(function* () {
+      const { provideFetch } = stubWikidata(() => ({
+        entities: { Q1: { id: "Q1", type: "item" }, Q999999999: { id: "Q999999999", missing: "" } },
+      }));
+      const [present, missing] = yield* Effect.all(
+        [
+          Wikidata.getEntity("www.wikidata.org", "Q1"),
+          Wikidata.getEntity("www.wikidata.org", "Q999999999"),
+        ],
+        { concurrency: "unbounded" },
+      ).pipe(provideFetch);
+      expect(Option.isSome(present)).toBe(true);
+      expect(missing).toEqual(Option.none());
+    }),
+  );
+
+  it.effect("fails InvalidRequest for a bad id without a request", () =>
+    Effect.gen(function* () {
+      const { urls, provideFetch } = echoEntities();
+      assertInstanceOf(
+        yield* Effect.flip(Wikidata.getEntity("www.wikidata.org", "not-an-id").pipe(provideFetch)),
+        Core.InvalidRequest,
+      );
+      expect(urls).toEqual([]);
+    }),
+  );
+
+  it.effect("fails every lookup in a batch whose request fails", () =>
+    Effect.gen(function* () {
+      const { urls, provideFetch } = stubWikidata(() => ({ entities: "not an object" }));
+      const errors = yield* Effect.forEach(
+        ["Q1", "Q2"],
+        (id) => Effect.flip(Wikidata.getEntity("www.wikidata.org", id)),
+        { concurrency: "unbounded" },
+      ).pipe(provideFetch);
+      expect(Arr.every(errors, P.isTagged("RequestFailed"))).toBe(true);
+      expect(urls).toHaveLength(1);
+    }),
+  );
+});
+
 // ── wbsearchentities ─────────────────────────────────────────────────────
 
 layer(Core.wikimediaLayer)("Wikidata.searchEntities", (it) => {
