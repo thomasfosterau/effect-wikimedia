@@ -518,6 +518,8 @@ interface Stop {
   readonly parser: WikiParser<unknown>;
 }
 
+// Plain module state: every stop is built once, while this module loads, and
+// its id indexes a per-parse array on the hot path, so no `Ref` is needed.
 let stops = 0;
 
 const stopAt = (...delimiters: readonly string[]): Stop => ({

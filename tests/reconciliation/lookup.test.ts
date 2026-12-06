@@ -105,10 +105,17 @@ const stubWikimediaClient = Layer.succeed(Core.WikimediaClient, {
     if (route?.fail) return yield* route.fail;
     // Decode the wire-shaped body with the caller's schema, as the real client does.
     return yield* Schema.decodeEffect(schema)(route?.body ?? {}).pipe(
-      Effect.mapError((error) => new Core.RequestFailed({ description: String(error) })),
+      Effect.mapError(
+        (error) => new Core.RequestFailed({ reason: new Core.DecodeFailure({ cause: error }) }),
+      ),
     );
   }),
-  getText: () => Effect.fail(new Core.RequestFailed({ description: "getText not stubbed" })),
+  getText: () =>
+    Effect.fail(
+      new Core.RequestFailed({
+        reason: new Core.TransportFailure({ cause: "getText not stubbed" }),
+      }),
+    ),
 });
 
 /** The real `WikidataLookup` over {@link stubWikimediaClient}, shared by each block below. */
@@ -228,7 +235,7 @@ layer(stubLookupLayer)("WikidataLookup.searchByLabel", (it) => {
     Effect.gen(function* () {
       const { provideStub } = stubClient({
         "action=wbsearchentities": {
-          fail: new Core.RequestFailed({ description: "wikidata returned HTTP 503" }),
+          fail: new Core.RequestFailed({ reason: new Core.HttpStatusFailure({ status: 503 }) }),
         },
       });
       assertInstanceOf(
@@ -959,7 +966,7 @@ layer(Layer.merge(stubLookupLayer, NodeServices.layer))("WikidataLookup.enrich",
     Effect.gen(function* () {
       const { provideStub } = stubClient({
         "action=wbgetentities": {
-          fail: new Core.RequestFailed({ description: "wikidata returned HTTP 502" }),
+          fail: new Core.RequestFailed({ reason: new Core.HttpStatusFailure({ status: 502 }) }),
         },
       });
       assertInstanceOf(yield* Effect.flip(enrichEffect(provideStub, "Q42")), LookupFailed);

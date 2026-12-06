@@ -20,7 +20,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import {
-  DEFAULT_RETRY_OPTIONS,
   lenientField,
   requireRevisionId,
   requireTitle,
@@ -286,7 +285,7 @@ export const getPageMetadata = Effect.fn("Rest.getPageMetadata")(function* (
       maxlagSeconds: Option.none(),
     },
     PageMetadataResponse,
-    retry ?? DEFAULT_RETRY_OPTIONS,
+    retry,
   );
   return normalisePageMetadata(response, validTitle);
 });
@@ -307,7 +306,7 @@ export const getRevisionMetadata = Effect.fn("Rest.getRevisionMetadata")(functio
   const response = yield* client.getJson(
     { host, path: `/w/rest.php/v1/revision/${validId}/bare`, maxlagSeconds: Option.none() },
     RevisionMetadataResponse,
-    retry ?? DEFAULT_RETRY_OPTIONS,
+    retry,
   );
   return normaliseRevisionMetadata(response, validId);
 });
@@ -334,7 +333,7 @@ export const getParsedHtml = Effect.fn("Rest.getParsedHtml")(function* (
       path: `/w/rest.php/v1/page/${encodeURIComponent(validTitle)}/html`,
       maxlagSeconds: Option.none(),
     },
-    retry ?? DEFAULT_RETRY_OPTIONS,
+    retry,
   );
 });
 
@@ -348,6 +347,6 @@ export const getRevisionHtml = Effect.fn("Rest.getRevisionHtml")(function* (
   const client = yield* WikimediaClient;
   return yield* client.getText(
     { host, path: `/w/rest.php/v1/revision/${validId}/html`, maxlagSeconds: Option.none() },
-    retry ?? DEFAULT_RETRY_OPTIONS,
+    retry,
   );
 });

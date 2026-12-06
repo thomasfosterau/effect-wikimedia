@@ -42,7 +42,6 @@ import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import {
-  DEFAULT_RETRY_OPTIONS,
   InvalidRequest,
   lenientArray,
   lenientField,
@@ -203,7 +202,7 @@ export const getWikitext = Effect.fn("Action.getWikitext")(function* (
       rvslots: "main",
     }),
     WikitextResponse,
-    retry ?? DEFAULT_RETRY_OPTIONS,
+    retry,
   );
   return normaliseWikitext(response, validTitle);
 });
@@ -367,7 +366,7 @@ export function normalisePageMetadata(
  * Fails with {@link InvalidRequest}, before any request is sent, for an
  * invalid host or a title {@link Core.requireTitle} rejects;
  * {@link Core.RateLimited} for a `429` / `503` or a `maxlag` error once
- * `retry` (default {@link Core.DEFAULT_RETRY_OPTIONS}) is exhausted; and
+ * `retry` (default {@link Core.RetryPolicy}) is exhausted; and
  * {@link Core.RequestFailed} for any other non-2xx status, a transport error
  * or a response that does not decode.
  */
@@ -381,7 +380,7 @@ export const getPageMetadata = Effect.fn("Action.getPageMetadata")(function* (
   const response = yield* client.getJson(
     actionRequest(host, "query", { titles: validTitle, prop: "info", inprop: "url" }),
     PageMetadataResponse,
-    retry ?? DEFAULT_RETRY_OPTIONS,
+    retry,
   );
   return normalisePageMetadata(response, validTitle);
 });
@@ -723,7 +722,7 @@ export const search = Effect.fn("Action.search")(function* (
       srlimit: String(limit),
     }),
     SearchResponse,
-    retry ?? DEFAULT_RETRY_OPTIONS,
+    retry,
   );
   return normaliseSearch(response);
 });
@@ -921,7 +920,7 @@ export const parsePage = Effect.fn("Action.parsePage")(function* (
   const response = yield* client.getJson(
     actionRequest(host, "parse", { page: validTitle, prop: "tocdata|links|categories|templates" }),
     ParseResponse,
-    retry ?? DEFAULT_RETRY_OPTIONS,
+    retry,
   );
   return normaliseParse(response, validTitle);
 });
@@ -1044,7 +1043,7 @@ export function normaliseHiddenLinkPrefixes(response: SiteinfoResponse): readonl
  * A wiki's set changes rarely, so fetch it once per wiki and reuse it.
  * Fails with {@link InvalidRequest}, before any request is sent, for an
  * invalid host; {@link Core.RateLimited} for a `429` / `503` or a `maxlag`
- * error once `retry` (default {@link Core.DEFAULT_RETRY_OPTIONS}) is
+ * error once `retry` (default {@link Core.RetryPolicy}) is
  * exhausted; and {@link Core.RequestFailed} for any other non-2xx status, a
  * transport error or a response that does not decode.
  */
@@ -1059,7 +1058,7 @@ export const getHiddenLinkPrefixes = Effect.fn("Action.getHiddenLinkPrefixes")(f
       siprop: "namespaces|namespacealiases|interwikimap",
     }),
     SiteinfoResponse,
-    retry ?? DEFAULT_RETRY_OPTIONS,
+    retry,
   );
   return normaliseHiddenLinkPrefixes(response);
 });
@@ -1143,7 +1142,7 @@ export function normaliseRedirectAliases(response: MagicWordsResponse): readonly
  * so fetch it once per wiki and reuse it.
  * Fails with {@link InvalidRequest}, before any request is sent, for an
  * invalid host; {@link Core.RateLimited} for a `429` / `503` or a `maxlag`
- * error once `retry` (default {@link Core.DEFAULT_RETRY_OPTIONS}) is
+ * error once `retry` (default {@link Core.RetryPolicy}) is
  * exhausted; and {@link Core.RequestFailed} for any other non-2xx status, a
  * transport error or a response that does not decode.
  */
@@ -1155,7 +1154,7 @@ export const getRedirectAliases = Effect.fn("Action.getRedirectAliases")(functio
   const response = yield* client.getJson(
     actionRequest(host, "query", { meta: "siteinfo", siprop: "magicwords" }),
     MagicWordsResponse,
-    retry ?? DEFAULT_RETRY_OPTIONS,
+    retry,
   );
   return normaliseRedirectAliases(response);
 });
@@ -1233,7 +1232,7 @@ export const getSiteTextConfig = Effect.fn("Action.getSiteTextConfig")(function*
       siprop: "namespaces|namespacealiases|interwikimap|magicwords",
     }),
     SiteTextConfigResponse,
-    retry ?? DEFAULT_RETRY_OPTIONS,
+    retry,
   );
   return normaliseSiteTextConfig(response);
 });

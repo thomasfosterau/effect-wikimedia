@@ -21,7 +21,6 @@ import * as R from "effect/Record";
 import * as Str from "effect/String";
 import * as Schema from "effect/Schema";
 import {
-  DEFAULT_RETRY_OPTIONS,
   lenientField,
   normaliseTitle,
   requireTitle,
@@ -205,7 +204,7 @@ export const getFileInfo = Effect.fn("Commons.getFileInfo")(function* (
       },
     },
     FileInfoResponse,
-    retry ?? DEFAULT_RETRY_OPTIONS,
+    retry,
   );
   return normaliseFileInfo(response, title);
 });

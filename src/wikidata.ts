@@ -41,12 +41,7 @@ import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import {
-  DEFAULT_RETRY_OPTIONS,
-  InvalidRequest,
-  type RetryOptions,
-  WikimediaClient,
-} from "./core.ts";
+import { InvalidRequest, type RetryOptions, WikimediaClient } from "./core.ts";
 
 // ── Branded entity ids (Q / P / L) ───────────────────────────────────────
 
@@ -1008,7 +1003,7 @@ export const getEntities = Effect.fn("Wikidata.getEntities")(function* (
           },
         },
         WbGetEntitiesResponse,
-        retry ?? DEFAULT_RETRY_OPTIONS,
+        retry,
       ),
     { concurrency: 1 },
   );
@@ -1155,7 +1150,7 @@ export const searchEntities = Effect.fn("Wikidata.searchEntities")(function* (
       },
     },
     WbSearchResponse,
-    retry ?? DEFAULT_RETRY_OPTIONS,
+    retry,
   );
   return normaliseSearch(response);
 });

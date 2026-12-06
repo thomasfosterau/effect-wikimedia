@@ -38,13 +38,16 @@
  */
 
 import * as Arr from "effect/Array";
+import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
 import * as Layer from "effect/Layer";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { FetchHttpClient, HttpClient, HttpClientRequest, type HttpClientError } from "effect/http";
@@ -108,6 +111,19 @@ export const UserAgent: Context.Reference<string> = Context.Reference<string>(
 );
 
 /**
+ * Sets {@link UserAgent} from the `WIKIMEDIA_USER_AGENT` configuration value
+ * (an environment variable under the default `ConfigProvider`), keeping
+ * {@link USER_AGENT} when it is unset. For an application that configures
+ * from its environment:
+ * `Core.wikimediaLayer.pipe(Layer.provideMerge(Core.userAgentFromConfig))`.
+ * Fails with a `Config.ConfigError` when the value is set but blank.
+ */
+export const userAgentFromConfig: Layer.Layer<never, Config.ConfigError> = Layer.effect(
+  UserAgent,
+  Config.NonEmptyString("WIKIMEDIA_USER_AGENT").pipe(Config.withDefault(USER_AGENT)),
+);
+
+/**
  * Default `maxlag` seconds sent on every request (the etiquette guide's
  * recommended default for bots/scripts). A replica lagged past this many
  * seconds declines the request outright (HTTP 200 with an
@@ -159,22 +175,99 @@ export class InvalidRequest extends Schema.TaggedError<
   value: Schema.String,
 }) {}
 
-/** An upstream transport / decode failure (network, non-2xx, malformed body). Not retried. */
+/** Why a {@link RequestFailed} request failed: the server answered with a non-2xx status. */
+export class HttpStatusFailure extends Schema.TaggedError<
+  HttpStatusFailure,
+  { readonly brand: unique symbol }
+>()("HttpStatusFailure", {
+  /** The response's HTTP status: any non-2xx other than `429` and `503`, which are {@link RateLimited}. */
+  status: Schema.Int,
+}) {}
+
+/**
+ * Why a {@link RequestFailed} request failed: the request never got a
+ * response, or its body couldn't be read (a network error, a refused
+ * connection, a CORS rejection in a browser).
+ */
+export class TransportFailure extends Schema.TaggedError<
+  TransportFailure,
+  { readonly brand: unique symbol }
+>()("TransportFailure", {
+  /** The underlying `HttpClientError`. */
+  cause: Schema.Defect(),
+}) {}
+
+/**
+ * Why a {@link RequestFailed} request failed: the body is not valid JSON, or
+ * does not match the schema the caller decodes it with (Wikimedia changed a
+ * response's shape).
+ */
+export class DecodeFailure extends Schema.TaggedError<
+  DecodeFailure,
+  { readonly brand: unique symbol }
+>()("DecodeFailure", {
+  /** The underlying `HttpClientError` or `SchemaError`. */
+  cause: Schema.Defect(),
+}) {}
+
+/**
+ * Why a {@link RequestFailed} request failed: one attempt (the request and
+ * reading its body) took longer than {@link RequestTimeout} allows.
+ */
+export class TimeoutFailure extends Schema.TaggedError<
+  TimeoutFailure,
+  { readonly brand: unique symbol }
+>()("TimeoutFailure", {
+  /** The limit the attempt exceeded, in milliseconds. */
+  millis: Schema.Finite,
+}) {}
+
+/** The reasons a {@link RequestFailed} carries, told apart by `_tag`. */
+export const RequestFailedReason = Schema.Union([
+  HttpStatusFailure,
+  TransportFailure,
+  DecodeFailure,
+  TimeoutFailure,
+]);
+
+/** The type of {@link RequestFailedReason}. */
+export type RequestFailedReason = typeof RequestFailedReason.Type;
+
+/**
+ * An upstream failure that retrying won't fix: a non-2xx status, a transport
+ * error, a malformed body or a timeout. Not retried. Match on its `reason`
+ * with `Effect.catchReason("RequestFailed", "HttpStatusFailure", …)` (or
+ * `Effect.catchReasons` / `Effect.unwrapReason`) to tell a 404 from a
+ * response whose shape changed.
+ */
 export class RequestFailed extends Schema.TaggedError<
   RequestFailed,
   { readonly brand: unique symbol }
 >()("RequestFailed", {
+  /** Why the request failed. */
+  reason: RequestFailedReason,
+}) {
   /**
-   * A human-readable account of the failure, for logs rather than parsing:
-   * `wikimedia returned HTTP <status>` for a non-2xx status other than `429`
-   * and `503`; `request failed: …` for a transport error or a body that
-   * can't be read or isn't valid JSON; and
-   * `wikimedia response did not match the expected shape: …` for a JSON
-   * body the caller's schema rejects. The status code and the underlying
-   * error are not kept as separate fields.
+   * A human-readable account of {@link RequestFailed.reason}, for logs
+   * rather than parsing: `wikimedia returned HTTP <status>`,
+   * `request failed: …`, `wikimedia response did not match the expected
+   * shape: …` or `request timed out after <n> ms`.
    */
-  description: Schema.String,
-}) {}
+  get description(): string {
+    return describeReason(this.reason);
+  }
+}
+
+const describeReason: (reason: RequestFailedReason) => string =
+  Match.type<RequestFailedReason>().pipe(
+    Match.tagsExhaustive({
+      HttpStatusFailure: ({ status }) => `wikimedia returned HTTP ${status}`,
+      TransportFailure: ({ cause }) => `request failed: ${String(cause)}`,
+      DecodeFailure: ({ cause }) =>
+        `wikimedia response did not match the expected shape: ${String(cause)}`,
+      TimeoutFailure: ({ millis }) => `request timed out after ${millis} ms`,
+    }),
+  );
 
 /**
  * The server declined the request as lagged (a `maxlag` error body) or
@@ -507,11 +600,55 @@ export interface RetryOptions {
 export const DEFAULT_RETRY_OPTIONS: RetryOptions = { maxRetries: 3, maxDelaySeconds: 30 };
 
 /**
+ * The {@link RetryOptions} every {@link WikimediaClient} request uses when
+ * the call passes none; defaults to {@link DEFAULT_RETRY_OPTIONS}. Read when
+ * each request runs, so `Effect.provideService(Core.RetryPolicy, options)`
+ * around a program (or one call) changes the policy without threading a
+ * `retry` argument through every surface function. A `retry` argument a
+ * call does pass wins over it.
+ */
+export const RetryPolicy: Context.Reference<RetryOptions> = Context.Reference<RetryOptions>(
+  "effect-wikimedia/RetryPolicy",
+  { defaultValue: () => DEFAULT_RETRY_OPTIONS },
+);
+
+/**
+ * The `Schedule` {@link withMaxlagRetry} retries with: up to
+ * `options.maxRetries` recurrences, each after the failure's own
+ * {@link RateLimited.retryAfterSeconds}, and only while the failure is a
+ * {@link RateLimited} asking for no more than `options.maxDelaySeconds`.
+ * Logs each wait at `Debug` level. Exported so a caller can compose it with a
+ * schedule of their own; for example, to add a total time budget,
+ * `Schedule.both(Core.maxlagSchedule(options), Schedule.during("2 minutes"))`.
+ */
+export const maxlagSchedule = (
+  options: RetryOptions,
+): Schedule.Schedule<number, WikimediaError> => {
+  const recurrences: Schedule.Schedule<number, WikimediaError> = Schedule.recurs(
+    Math.max(0, options.maxRetries),
+  );
+  return recurrences.pipe(
+    Schedule.while(
+      ({ input }) =>
+        P.isTagged(input, "RateLimited") && input.retryAfterSeconds <= options.maxDelaySeconds,
+    ),
+    Schedule.modifyDelay(({ input, attempt }) => {
+      const seconds = P.isTagged(input, "RateLimited") ? input.retryAfterSeconds : 0;
+      return Effect.logDebug("Wikimedia asked this client to wait before retrying").pipe(
+        Effect.annotateLogs({ retryAfterSeconds: seconds, attempt }),
+        Effect.as(Duration.seconds(seconds)),
+      );
+    }),
+  );
+};
+
+/**
  * Retries `attempt` on {@link RateLimited}, sleeping the server-requested
- * delay between attempts, up to `options.maxRetries` extra attempts. Once
- * retries are exhausted, the last {@link RateLimited} error propagates to the
- * caller; so does one asking for a longer wait than `options.maxDelaySeconds`,
- * straight away, rather than retrying sooner than the server allows. Any other failure
+ * delay between attempts, up to `options.maxRetries` extra attempts
+ * ({@link maxlagSchedule}). Once retries are exhausted, the last
+ * {@link RateLimited} error propagates to the caller; so does one asking for a
+ * longer wait than `options.maxDelaySeconds`, straight away, rather than
+ * retrying sooner than the server allows. Any other failure
  * (`InvalidRequest`, `RequestFailed`) is never retried — those are not
  * transient.
  */
@@ -519,19 +656,21 @@ export function withMaxlagRetry<A, R>(
   attempt: Effect.Effect<A, WikimediaError, R>,
   options: RetryOptions = DEFAULT_RETRY_OPTIONS,
 ): Effect.Effect<A, WikimediaError, R> {
-  const loop = (remaining: number): Effect.Effect<A, WikimediaError, R> =>
-    attempt.pipe(
-      Effect.catchTag("RateLimited", (error) => {
-        if (remaining <= 0 || error.retryAfterSeconds > options.maxDelaySeconds) {
-          return Effect.fail(error);
-        }
-        return Effect.sleep(Duration.seconds(error.retryAfterSeconds)).pipe(
-          Effect.andThen(loop(remaining - 1)),
-        );
-      }),
-    );
-  return loop(options.maxRetries);
+  return Effect.retry(attempt, maxlagSchedule(options));
 }
+
+/**
+ * The longest one {@link WikimediaClient} attempt (the request and reading
+ * its body) may take before it fails with a {@link RequestFailed} whose
+ * reason is {@link TimeoutFailure}; defaults to 2 minutes, comfortably
+ * above the Wikidata Query Service's own 60-second query limit. Read when each request runs, so
+ * `Effect.provideService(Core.RequestTimeout, "2 minutes")` changes it for a
+ * program or a call. A timed-out attempt is not retried.
+ */
+export const RequestTimeout: Context.Reference<Duration.Input> = Context.Reference<Duration.Input>(
+  "effect-wikimedia/RequestTimeout",
+  { defaultValue: () => "2 minutes" },
+);
 
 // ── HTTP plumbing ─────────────────────────────────────────────────────
 
@@ -614,11 +753,18 @@ function retryAfterSeconds(retryAfterHeader?: string): number {
   return Option.getOrElse(parseRetryAfterHeader(retryAfterHeader), () => DEFAULT_MAXLAG_SECONDS);
 }
 
-function describeHttpError(error: HttpClientError.HttpClientError): string {
-  return P.isTagged(error.reason, "StatusCodeError")
-    ? `wikimedia returned HTTP ${error.reason.response.status}`
-    : `request failed: ${String(error)}`;
-}
+/**
+ * The {@link RequestFailedReason} for an `HttpClientError`: a body that
+ * couldn't be parsed is a {@link DecodeFailure}, anything else a
+ * {@link TransportFailure}.
+ */
+const fromHttpClientError = (error: HttpClientError.HttpClientError): RequestFailed =>
+  new RequestFailed({
+    reason:
+      P.isTagged(error.reason, "DecodeError") || P.isTagged(error.reason, "EmptyBodyError")
+        ? new DecodeFailure({ cause: error })
+        : new TransportFailure({ cause: error }),
+  });
 
 /**
  * Shared client contract every HTTP surface module (`Action`, `Rest`,
@@ -637,9 +783,10 @@ export class WikimediaClient extends Context.Service<
      * Sends a GET for `request` and decodes the JSON body through `schema`.
      * Fails with {@link InvalidRequest} for a host outside the allowed
      * families, {@link RateLimited} for a `429` / `503` or a `maxlag` error
-     * body once `retry` (default {@link DEFAULT_RETRY_OPTIONS}) is
-     * exhausted, and {@link RequestFailed} for any other non-2xx status, a
-     * transport error, or a body that does not match `schema`.
+     * body once `retry` (default {@link RetryPolicy}) is exhausted, and
+     * {@link RequestFailed} for any other non-2xx status, a transport error,
+     * a body that does not match `schema`, or an attempt that outlasts
+     * {@link RequestTimeout}.
      */
     readonly getJson: <S extends Schema.Top>(
       request: WikimediaRequest,
@@ -651,8 +798,9 @@ export class WikimediaClient extends Context.Service<
      * (the REST/Parsoid HTML endpoints answer `text/html`). Fails with
      * {@link InvalidRequest} for a host outside the allowed families,
      * {@link RateLimited} for a `429` / `503` once `retry` (default
-     * {@link DEFAULT_RETRY_OPTIONS}) is exhausted, and {@link RequestFailed}
-     * for any other non-2xx status or a transport error.
+     * {@link RetryPolicy}) is exhausted, and {@link RequestFailed} for any
+     * other non-2xx status, a transport error, or an attempt that outlasts
+     * {@link RequestTimeout}.
      */
     readonly getText: (
       request: WikimediaRequest,
@@ -669,6 +817,32 @@ const validated = (request: WikimediaRequest): Effect.Effect<WikimediaRequest, I
   Option.match(normaliseWikimediaHost(request.host), {
     onNone: () => Effect.fail(new InvalidRequest({ kind: "host", value: request.host })),
     onSome: (host) => Effect.succeed({ ...request, host }),
+  });
+
+/**
+ * Runs one attempt under {@link RequestTimeout} and in its own span, then
+ * retries it under `retry` or the {@link RetryPolicy} in context.
+ */
+const send = <A, R>(
+  attempt: Effect.Effect<A, WikimediaError, R>,
+  retry?: RetryOptions,
+): Effect.Effect<A, WikimediaError, R> =>
+  Effect.gen(function* () {
+    const timeout = Duration.fromInputUnsafe(yield* RequestTimeout);
+    const policy = retry ?? (yield* RetryPolicy);
+    const timed = attempt.pipe(
+      Effect.timeoutOrElse({
+        duration: timeout,
+        orElse: () =>
+          Effect.fail(
+            new RequestFailed({
+              reason: new TimeoutFailure({ millis: Duration.toMillis(timeout) }),
+            }),
+          ),
+      }),
+      Effect.withSpan("WikimediaClient.attempt"),
+    );
+    return yield* withMaxlagRetry(timed, policy);
   });
 
 /**
@@ -696,79 +870,69 @@ const makeWikimediaClient = Effect.fnUntraced(function* () {
   /**
    * Validates the request, runs one attempt, and classifies the response:
    * a `429`/`503` becomes {@link RateLimited}, any other non-2xx becomes
-   * {@link RequestFailed}. Shared by {@link getJsonOnce} and
-   * {@link getTextOnce} so the status-classification logic exists once.
+   * {@link RequestFailed}. Shared by `getJson` and `getText` so the
+   * status-classification logic exists once.
    */
-  const respond = (request: WikimediaRequest) =>
-    Effect.gen(function* () {
-      const validRequest = yield* validated(request);
-      const response = yield* client
-        .get(buildUrl(validRequest))
-        .pipe(
-          Effect.catchTag("HttpClientError", (error) =>
-            Effect.fail(new RequestFailed({ description: describeHttpError(error) })),
-          ),
-        );
-      if (response.status === 429 || response.status === 503) {
-        return yield* new RateLimited({
-          retryAfterSeconds: retryAfterSeconds(response.headers["retry-after"]),
-        });
-      }
-      if (response.status < 200 || response.status >= 300) {
-        return yield* new RequestFailed({
-          description: `wikimedia returned HTTP ${response.status}`,
-        });
-      }
-      return response;
+  const respond = Effect.fnUntraced(function* (request: WikimediaRequest) {
+    const validRequest = yield* validated(request);
+    yield* Effect.annotateCurrentSpan({
+      "wikimedia.host": validRequest.host,
+      "wikimedia.path": validRequest.path,
     });
+    const response = yield* client
+      .get(buildUrl(validRequest))
+      .pipe(Effect.mapError(fromHttpClientError));
+    yield* Effect.annotateCurrentSpan("http.response.status_code", response.status);
+    if (response.status === 429 || response.status === 503) {
+      return yield* new RateLimited({
+        retryAfterSeconds: retryAfterSeconds(response.headers["retry-after"]),
+      });
+    }
+    if (response.status < 200 || response.status >= 300) {
+      return yield* new RequestFailed({
+        reason: new HttpStatusFailure({ status: response.status }),
+      });
+    }
+    return response;
+  });
 
-  const getJsonOnce = <S extends Schema.Top>(
+  const getJsonOnce = Effect.fnUntraced(function* <S extends Schema.Top>(
     request: WikimediaRequest,
     schema: S,
-  ): Effect.Effect<S["Type"], WikimediaError, S["DecodingServices"]> =>
-    Effect.gen(function* () {
-      const response = yield* respond(request);
-      const body = yield* response.json.pipe(
-        Effect.catchTag("HttpClientError", (error) =>
-          Effect.fail(new RequestFailed({ description: describeHttpError(error) })),
-        ),
-      );
-      if (Option.isSome(detectMaxlagSignal(body)))
-        return yield* new RateLimited({
-          retryAfterSeconds: retryAfterSeconds(response.headers["retry-after"]),
-        });
-      return yield* Schema.decodeEffect(schema)(body).pipe(
-        Effect.catchTag("SchemaError", (error) =>
-          Effect.fail(
-            new RequestFailed({
-              description: `wikimedia response did not match the expected shape: ${String(error)}`,
-            }),
-          ),
-        ),
-      );
-    });
-
-  const getTextOnce = (request: WikimediaRequest): Effect.Effect<string, WikimediaError> =>
-    Effect.gen(function* () {
-      const response = yield* respond(request);
-      return yield* response.text.pipe(
-        Effect.catchTag("HttpClientError", (error) =>
-          Effect.fail(new RequestFailed({ description: describeHttpError(error) })),
-        ),
-      );
-    });
+  ): Effect.fn.Return<S["Type"], WikimediaError, S["DecodingServices"]> {
+    const response = yield* respond(request);
+    const body = yield* response.json.pipe(Effect.mapError(fromHttpClientError));
+    if (Option.isSome(detectMaxlagSignal(body)))
+      return yield* new RateLimited({
+        retryAfterSeconds: retryAfterSeconds(response.headers["retry-after"]),
+      });
+    return yield* Schema.decodeEffect(schema)(body).pipe(
+      Effect.mapError(
+        (error) => new RequestFailed({ reason: new DecodeFailure({ cause: error }) }),
+      ),
+    );
+  });
 
   const getJson = <S extends Schema.Top>(
     request: WikimediaRequest,
     schema: S,
     retry?: RetryOptions,
   ): Effect.Effect<S["Type"], WikimediaError, S["DecodingServices"]> =>
-    withMaxlagRetry(getJsonOnce(request, schema), retry);
+    send(getJsonOnce(request, schema), retry);
 
   const getText = (
     request: WikimediaRequest,
     retry?: RetryOptions,
-  ): Effect.Effect<string, WikimediaError> => withMaxlagRetry(getTextOnce(request), retry);
+  ): Effect.Effect<string, WikimediaError> =>
+    send(
+      respond(request).pipe(
+        Effect.flatMap((response) => response.text),
+        Effect.mapError((error) =>
+          P.isTagged(error, "HttpClientError") ? fromHttpClientError(error) : error,
+        ),
+      ),
+      retry,
+    );
 
   return { getJson, getText } as const;
 });
