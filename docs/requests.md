@@ -36,6 +36,18 @@ Each attempt (the request and reading its body) has a time limit, `Core.RequestT
 
 Each attempt runs in a `WikimediaClient.attempt` span annotated with the host, path and response status, for a tracer you provide.
 
+## Concurrent requests
+
+Wikimedia's [API etiquette](https://www.mediawiki.org/wiki/API:Etiquette#Request_limit) asks clients to make requests in series rather than in parallel where they can. `Core.WikimediaClient` lets at most `Core.MaxConcurrentRequests` attempts (2 by default) be in flight to any one host at once, however many fibers your program fans out: a call over the limit waits for a free slot. Each host has its own limit, so calls to `en.wikipedia.org` don't wait on calls to `www.wikidata.org`. A request waiting out a `Retry-After` gives up its slot until it tries again, and time spent waiting for a slot doesn't count towards `Core.RequestTimeout`.
+
+The client reads the limit once, when its layer is built, and each build has its own slots: build the layer once and share it. Lower the limit (raising it past the default isn't recommended) by providing the reference to the layer:
+
+```ts
+const client = Core.wikimediaLayer.pipe(
+  Layer.provide(Layer.succeed(Core.MaxConcurrentRequests, 1)),
+);
+```
+
 ## Anonymous requests
 
 Every Action API (`/w/api.php`) request carries `origin=*`, so a page on another origin can read the response: without an `origin` parameter MediaWiki sends no CORS headers on the Action API. `origin=*` is MediaWiki's anonymous mode, so `Action`, `Commons`, `Wikidata` and `Reconciliation` make anonymous requests. MediaWiki answers as a logged-out user whatever credentials arrive, which is all these read-only surfaces need, and their limits are already the anonymous ones. Two setups lose their credentials:

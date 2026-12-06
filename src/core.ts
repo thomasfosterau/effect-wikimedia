@@ -45,10 +45,12 @@ import * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
 import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
+import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Str from "effect/String";
 import { FetchHttpClient, HttpClient, HttpClientRequest, type HttpClientError } from "effect/http";
 
@@ -672,6 +674,30 @@ export const RequestTimeout: Context.Reference<Duration.Input> = Context.Referen
   { defaultValue: () => "2 minutes" },
 );
 
+/**
+ * The most {@link WikimediaClient} attempts in flight at once to any one
+ * host; defaults to {@link DEFAULT_MAX_CONCURRENT_REQUESTS}. Wikimedia's API
+ * etiquette asks clients to make requests in series where they can, so the
+ * client holds one permit per attempt and a call over the limit waits for a
+ * free one, however many fibers fan out. A permit is held for the request
+ * and reading its body, not during a retry's wait, and waiting for one
+ * doesn't count against {@link RequestTimeout}. Each host has its own limit,
+ * so `en.wikipedia.org` and `www.wikidata.org` don't wait on each other.
+ *
+ * Read once, when the client's layer is built, like {@link UserAgent}: set it
+ * with `Core.wikimediaLayer.pipe(Layer.provide(Layer.succeed(Core.MaxConcurrentRequests, 1)))`.
+ * A value below 1, or one that isn't an integer, is rounded down to an
+ * integer of at least 1. Every layer build has its own permits, so two
+ * clients built separately don't share a limit.
+ */
+export const MaxConcurrentRequests: Context.Reference<number> = Context.Reference<number>(
+  "effect-wikimedia/MaxConcurrentRequests",
+  { defaultValue: () => DEFAULT_MAX_CONCURRENT_REQUESTS },
+);
+
+/** The default {@link MaxConcurrentRequests}: two attempts in flight per host. */
+export const DEFAULT_MAX_CONCURRENT_REQUESTS = 2;
+
 // ── HTTP plumbing ─────────────────────────────────────────────────────
 
 /**
@@ -820,11 +846,14 @@ const validated = (request: WikimediaRequest): Effect.Effect<WikimediaRequest, I
   });
 
 /**
- * Runs one attempt under {@link RequestTimeout} and in its own span, then
- * retries it under `retry` or the {@link RetryPolicy} in context.
+ * Runs one attempt under `permit` (a host's {@link MaxConcurrentRequests}
+ * slot), then under {@link RequestTimeout} and in its own span, and retries
+ * it under `retry` or the {@link RetryPolicy} in context. The permit is
+ * released between attempts, so a retry's wait doesn't hold it.
  */
 const send = <A, R>(
   attempt: Effect.Effect<A, WikimediaError, R>,
+  permit: <B, E, R2>(effect: Effect.Effect<B, E, R2>) => Effect.Effect<B, E, R2>,
   retry?: RetryOptions,
 ): Effect.Effect<A, WikimediaError, R> =>
   Effect.gen(function* () {
@@ -841,6 +870,7 @@ const send = <A, R>(
           ),
       }),
       Effect.withSpan("WikimediaClient.attempt"),
+      permit,
     );
     return yield* withMaxlagRetry(timed, policy);
   });
@@ -856,6 +886,17 @@ const send = <A, R>(
 const makeWikimediaClient = Effect.fnUntraced(function* () {
   const baseClient = yield* HttpClient.HttpClient;
   const userAgent = yield* UserAgent;
+  const maxConcurrent = Math.max(1, Math.floor(yield* MaxConcurrentRequests));
+  const hostSemaphores = MutableHashMap.empty<string, Semaphore.Semaphore>();
+  /** The permit for `host`, whose semaphore is made the first time the host is requested. */
+  const hostPermit = (host: string) =>
+    Semaphore.withPermit(
+      Option.getOrElse(MutableHashMap.get(hostSemaphores, host), () => {
+        const semaphore = Semaphore.makeUnsafe(maxConcurrent);
+        MutableHashMap.set(hostSemaphores, host, semaphore);
+        return semaphore;
+      }),
+    );
   const client = baseClient.pipe(
     HttpClient.mapRequest((req) =>
       req.pipe(
@@ -868,13 +909,12 @@ const makeWikimediaClient = Effect.fnUntraced(function* () {
   );
 
   /**
-   * Validates the request, runs one attempt, and classifies the response:
+   * Runs one attempt for a validated request and classifies the response:
    * a `429`/`503` becomes {@link RateLimited}, any other non-2xx becomes
    * {@link RequestFailed}. Shared by `getJson` and `getText` so the
    * status-classification logic exists once.
    */
-  const respond = Effect.fnUntraced(function* (request: WikimediaRequest) {
-    const validRequest = yield* validated(request);
+  const respond = Effect.fnUntraced(function* (validRequest: WikimediaRequest) {
     yield* Effect.annotateCurrentSpan({
       "wikimedia.host": validRequest.host,
       "wikimedia.path": validRequest.path,
@@ -918,20 +958,25 @@ const makeWikimediaClient = Effect.fnUntraced(function* () {
     schema: S,
     retry?: RetryOptions,
   ): Effect.Effect<S["Type"], WikimediaError, S["DecodingServices"]> =>
-    send(getJsonOnce(request, schema), retry);
+    Effect.flatMap(validated(request), (valid) =>
+      send(getJsonOnce(valid, schema), hostPermit(valid.host), retry),
+    );
 
   const getText = (
     request: WikimediaRequest,
     retry?: RetryOptions,
   ): Effect.Effect<string, WikimediaError> =>
-    send(
-      respond(request).pipe(
-        Effect.flatMap((response) => response.text),
-        Effect.mapError((error) =>
-          P.isTagged(error, "HttpClientError") ? fromHttpClientError(error) : error,
+    Effect.flatMap(validated(request), (valid) =>
+      send(
+        respond(valid).pipe(
+          Effect.flatMap((response) => response.text),
+          Effect.mapError((error) =>
+            P.isTagged(error, "HttpClientError") ? fromHttpClientError(error) : error,
+          ),
         ),
+        hostPermit(valid.host),
+        retry,
       ),
-      retry,
     );
 
   return { getJson, getText } as const;
