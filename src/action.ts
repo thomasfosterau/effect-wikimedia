@@ -36,7 +36,12 @@
  */
 
 import * as Arr from "effect/Array";
+import * as Cache from "effect/Cache";
+import * as Context from "effect/Context";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
@@ -45,10 +50,12 @@ import {
   InvalidRequest,
   lenientArray,
   lenientField,
+  normaliseWikimediaHost,
   requireTitle,
   type RetryOptions,
   sanitiseText,
   toNonNegativeInt,
+  type WikimediaError,
   type WikimediaRequest,
   WikimediaClient,
 } from "./core.ts";
@@ -469,7 +476,7 @@ const queryArticle = Effect.fnUntraced(function* (
       ...params,
     }),
     ArticleResponse,
-    retry ?? DEFAULT_RETRY_OPTIONS,
+    retry,
   );
   return { validTitle, response };
 });
@@ -1040,7 +1047,8 @@ export function normaliseHiddenLinkPrefixes(response: SiteinfoResponse): readonl
  * Wikitext.stripToText(doc, { hiddenLinkPrefixes });
  * ```
  *
- * A wiki's set changes rarely, so fetch it once per wiki and reuse it.
+ * A wiki's set changes rarely, so fetch it once per wiki and reuse it, or
+ * use {@link SiteTextConfigCache}, which does that for you.
  * Fails with {@link InvalidRequest}, before any request is sent, for an
  * invalid host; {@link Core.RateLimited} for a `429` / `503` or a `maxlag`
  * error once `retry` (default {@link Core.RetryPolicy}) is
@@ -1139,7 +1147,7 @@ export function normaliseRedirectAliases(response: MagicWordsResponse): readonly
  * its English `redirect` magic word; the response's `case-sensitive` flag is
  * not read, so on a wiki whose localised word is case-sensitive a
  * differently cased spelling is accepted too. A wiki's set changes rarely,
- * so fetch it once per wiki and reuse it.
+ * so fetch it once per wiki and reuse it, or use {@link SiteTextConfigCache}.
  * Fails with {@link InvalidRequest}, before any request is sent, for an
  * invalid host; {@link Core.RateLimited} for a `429` / `503` or a `maxlag`
  * error once `retry` (default {@link Core.RetryPolicy}) is
@@ -1219,7 +1227,7 @@ export function normaliseSiteTextConfig(response: SiteTextConfigResponse): SiteT
  * ```
  *
  * A wiki's settings change rarely, so fetch them once per wiki and reuse
- * them. Fails as {@link getHiddenLinkPrefixes} does.
+ * them, or use {@link SiteTextConfigCache}. Fails as {@link getHiddenLinkPrefixes} does.
  */
 export const getSiteTextConfig = Effect.fn("Action.getSiteTextConfig")(function* (
   host: string,
@@ -1236,3 +1244,95 @@ export const getSiteTextConfig = Effect.fn("Action.getSiteTextConfig")(function*
   );
   return normaliseSiteTextConfig(response);
 });
+
+// ── Cached text settings ──────────────────────────────────────────
+
+/**
+ * Per-wiki text settings, fetched once per wiki and shared: one
+ * {@link getSiteTextConfig} request per host, reused until it expires.
+ * Concurrent lookups for the same host share one request, and a failed
+ * lookup is not kept, so the next call tries again. Build it with
+ * {@link siteTextConfigCacheLayer}:
+ *
+ * ```ts
+ * const program = Effect.gen(function* () {
+ *   const settings = yield* Action.SiteTextConfigCache;
+ *   const hiddenLinkPrefixes = yield* settings.getHiddenLinkPrefixes("de.wikipedia.org");
+ *   const aliases = yield* settings.getRedirectAliases("de.wikipedia.org"); // no second request
+ * }).pipe(
+ *   Effect.provide(Action.siteTextConfigCacheLayer().pipe(Layer.provideMerge(Core.wikimediaLayer))),
+ * );
+ * ```
+ *
+ * Hosts are cached by their normalised form, so `DE.wikipedia.org` and
+ * `de.wikipedia.org` share an entry. Each method fails as
+ * {@link getSiteTextConfig} does.
+ */
+export class SiteTextConfigCache extends Context.Service<
+  SiteTextConfigCache,
+  {
+    /** Both of `host`'s text settings, as {@link getSiteTextConfig} returns them. */
+    readonly getSiteTextConfig: (host: string) => Effect.Effect<SiteTextConfig, WikimediaError>;
+    /** `host`'s hidden link prefixes, as {@link getHiddenLinkPrefixes} returns them. */
+    readonly getHiddenLinkPrefixes: (
+      host: string,
+    ) => Effect.Effect<readonly string[], WikimediaError>;
+    /** `host`'s redirect spellings, as {@link getRedirectAliases} returns them. */
+    readonly getRedirectAliases: (host: string) => Effect.Effect<readonly string[], WikimediaError>;
+  }
+>()("effect-wikimedia/Action/SiteTextConfigCache") {}
+
+/** How long {@link SiteTextConfigCache} keeps a wiki's settings by default. */
+export const DEFAULT_SITE_TEXT_CONFIG_TTL: Duration.Input = "6 hours";
+
+/** How many wikis {@link SiteTextConfigCache} keeps by default. */
+export const DEFAULT_SITE_TEXT_CONFIG_CAPACITY = 1000;
+
+/** Options for {@link siteTextConfigCacheLayer}. */
+export interface SiteTextConfigCacheOptions {
+  /** How long a wiki's settings are kept; {@link DEFAULT_SITE_TEXT_CONFIG_TTL} by default. */
+  readonly timeToLive?: Duration.Input;
+  /**
+   * How many wikis are kept, the least recently used dropped first;
+   * {@link DEFAULT_SITE_TEXT_CONFIG_CAPACITY} by default.
+   */
+  readonly capacity?: number;
+  /** The retry policy for each lookup; the {@link Core.RetryPolicy} in context by default. */
+  readonly retry?: RetryOptions;
+}
+
+/**
+ * Makes a {@link SiteTextConfigCache} over the {@link WikimediaClient} in
+ * context, with a cache of its own. Most programs provide
+ * {@link siteTextConfigCacheLayer} instead.
+ */
+export const makeSiteTextConfigCache = Effect.fnUntraced(function* (
+  options: SiteTextConfigCacheOptions = {},
+) {
+  const timeToLive = options.timeToLive ?? DEFAULT_SITE_TEXT_CONFIG_TTL;
+  const cache = yield* Cache.makeWith((host: string) => getSiteTextConfig(host, options.retry), {
+    capacity: options.capacity ?? DEFAULT_SITE_TEXT_CONFIG_CAPACITY,
+    timeToLive: (exit) => (Exit.isSuccess(exit) ? timeToLive : 0),
+  });
+  const lookup = (host: string): Effect.Effect<SiteTextConfig, WikimediaError> =>
+    Option.match(normaliseWikimediaHost(host), {
+      onNone: () => Effect.fail(new InvalidRequest({ kind: "host", value: host })),
+      onSome: (key) => Cache.get(cache, key),
+    });
+  return SiteTextConfigCache.of({
+    getSiteTextConfig: lookup,
+    getHiddenLinkPrefixes: (host) =>
+      Effect.map(lookup(host), (config) => config.hiddenLinkPrefixes),
+    getRedirectAliases: (host) => Effect.map(lookup(host), (config) => config.redirectAliases),
+  });
+});
+
+/**
+ * Provides a {@link SiteTextConfigCache} over the {@link WikimediaClient} in
+ * context. Each build of the layer has its own cache, so build it once (as
+ * `Effect.provide` at the program's entry point does) to share the cache.
+ */
+export const siteTextConfigCacheLayer = (
+  options: SiteTextConfigCacheOptions = {},
+): Layer.Layer<SiteTextConfigCache, never, WikimediaClient> =>
+  Layer.effect(SiteTextConfigCache)(makeSiteTextConfigCache(options));

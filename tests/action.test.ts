@@ -14,6 +14,8 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
+import * as Str from "effect/String";
+import * as TestClock from "effect/testing/TestClock";
 import { FetchHttpClient } from "effect/http";
 import { Action, Core, Wikitext } from "../src/index.ts";
 
@@ -769,6 +771,128 @@ layer(Core.wikimediaLayer)("Action.getSiteTextConfig", (it) => {
           Core.RequestFailed,
         );
       }),
+  );
+});
+
+layer(Core.wikimediaLayer)("Action.SiteTextConfigCache", (it) => {
+  const dewiki = {
+    query: {
+      namespaces: { "6": { id: 6, canonical: "File", "*": "Datei" } },
+      magicwords: [{ name: "redirect", aliases: ["#WEITERLEITUNG", "#REDIRECT"] }],
+    },
+  };
+
+  /** A fetch that answers each request with the next of `statuses` (the last repeats), counting calls. */
+  const countingFetch = (...statuses: readonly number[]) => {
+    const urls: string[] = [];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const status = statuses[Math.min(urls.length, statuses.length - 1)] ?? 200;
+      urls.push(new Request(input, init).url);
+      return Response.json(status === 200 ? dewiki : {}, { status });
+    };
+    return {
+      urls,
+      provide: <A, E, R>(
+        use: (settings: Action.SiteTextConfigCache["Service"]) => Effect.Effect<A, E, R>,
+      ) =>
+        Action.makeSiteTextConfigCache({ timeToLive: "1 hour" }).pipe(
+          Effect.flatMap(use),
+          Effect.provideService(FetchHttpClient.Fetch, fetch),
+        ),
+    };
+  };
+
+  it.effect("sends one request for repeated lookups of a host, whichever value is asked for", () =>
+    Effect.gen(function* () {
+      const { urls, provide } = countingFetch(200);
+      const [config, prefixes, aliases] = yield* provide(
+        Effect.fnUntraced(function* (settings) {
+          return [
+            yield* settings.getSiteTextConfig("de.wikipedia.org"),
+            yield* settings.getHiddenLinkPrefixes("DE.wikipedia.org"),
+            yield* settings.getRedirectAliases("de.wikipedia.org"),
+          ] as const;
+        }),
+      );
+      expect(config).toEqual(Action.normaliseSiteTextConfig(dewiki));
+      expect(prefixes).toEqual(["File", "Datei"]);
+      expect(aliases).toEqual(["#WEITERLEITUNG", "#REDIRECT"]);
+      expect(urls).toHaveLength(1);
+      expect(new URL(urls[0] ?? "").searchParams.get("siprop")).toBe(
+        "namespaces|namespacealiases|interwikimap|magicwords",
+      );
+    }),
+  );
+
+  it.effect("shares one request between concurrent lookups, and keeps hosts apart", () =>
+    Effect.gen(function* () {
+      const { urls, provide } = countingFetch(200);
+      const results = yield* provide(
+        Effect.fnUntraced(function* (settings) {
+          return yield* Effect.all(
+            [
+              ...Arr.replicate(settings.getHiddenLinkPrefixes("de.wikipedia.org"), 5),
+              settings.getHiddenLinkPrefixes("fr.wikipedia.org"),
+            ],
+            { concurrency: "unbounded" },
+          );
+        }),
+      );
+      expect(results).toHaveLength(6);
+      expect(
+        Arr.sort(
+          urls.map((url) => new URL(url).host),
+          Str.Order,
+        ),
+      ).toEqual(["de.wikipedia.org", "fr.wikipedia.org"]);
+    }),
+  );
+
+  it.effect("does not keep a failure, so the next lookup tries again", () =>
+    Effect.gen(function* () {
+      const { urls, provide } = countingFetch(500, 200);
+      const [first, second] = yield* provide(
+        Effect.fnUntraced(function* (settings) {
+          return [
+            yield* Effect.flip(settings.getRedirectAliases("de.wikipedia.org")),
+            yield* settings.getRedirectAliases("de.wikipedia.org"),
+          ] as const;
+        }),
+      );
+      assertInstanceOf(first, Core.RequestFailed);
+      expect(second).toEqual(["#WEITERLEITUNG", "#REDIRECT"]);
+      expect(urls).toHaveLength(2);
+    }),
+  );
+
+  it.effect("fetches again once the entry outlives its time to live", () =>
+    Effect.gen(function* () {
+      const { urls, provide } = countingFetch(200);
+      yield* provide(
+        Effect.fnUntraced(function* (settings) {
+          yield* settings.getSiteTextConfig("de.wikipedia.org");
+          yield* TestClock.adjust("59 minutes");
+          yield* settings.getSiteTextConfig("de.wikipedia.org");
+          expect(urls).toHaveLength(1);
+          yield* TestClock.adjust("2 minutes");
+          yield* settings.getSiteTextConfig("de.wikipedia.org");
+        }),
+      );
+      expect(urls).toHaveLength(2);
+    }),
+  );
+
+  it.effect("fails with InvalidRequest for a host outside the allowed set, sending nothing", () =>
+    Effect.gen(function* () {
+      const { urls, provide } = countingFetch(200);
+      const error = yield* provide(
+        Effect.fnUntraced(function* (settings) {
+          return yield* Effect.flip(settings.getSiteTextConfig("evil.example.com"));
+        }),
+      );
+      assertInstanceOf(error, Core.InvalidRequest);
+      expect(urls).toEqual([]);
+    }),
   );
 });
 
