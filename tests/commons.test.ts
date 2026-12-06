@@ -1,20 +1,18 @@
 /**
  * Unit tests for the Commons surface (`src/commons.ts`): `Special:FilePath`
- * URL construction and file info lookup. The network is stubbed at
- * `FetchHttpClient.Fetch` — no live network anywhere in this suite.
+ * URL construction and file info lookup. The network is stubbed with
+ * `Core.WikimediaClient.layerTest` — no live network anywhere in this suite.
  *
  * @module tests/commons
  */
 
-import { it, layer } from "@effect/vitest";
+import { it } from "@effect/vitest";
 import { assertInstanceOf } from "@effect/vitest/utils";
 import { describe, expect } from "vite-plus/test";
-import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
-import { FetchHttpClient } from "effect/http";
 import { Commons, Core } from "../src/index.ts";
+import { stubClient } from "./helpers/client.ts";
 
 // ── FilePath URL construction ───────────────────────────────────────────
 
@@ -84,31 +82,10 @@ describe("filePathUrl", () => {
 
 // ── File info (Action API imageinfo) ─────────────────────────────────────
 
-interface StubRoute {
-  readonly status: number;
-  readonly body: unknown;
-}
-
-const stubRouter = (routes: Record<string, StubRoute>) => {
-  const urls: string[] = [];
-  const fetch: typeof globalThis.fetch = async (input, init) => {
-    const request = new Request(input, init);
-    urls.push(request.url);
-    return Arr.findFirst(R.keys(routes), (k) => request.url.includes(k)).pipe(
-      Option.flatMap((key) => R.get(routes, key)),
-      Option.match({
-        onNone: () => Response.json({}, { status: 200 }),
-        onSome: (route) => Response.json(route.body, { status: route.status }),
-      }),
-    );
-  };
-  return { urls, provideFetch: Effect.provideService(FetchHttpClient.Fetch, fetch) };
-};
-
-layer(Core.wikimediaLayer)("Commons.getFileInfo", (it) => {
+describe("Commons.getFileInfo", () => {
   it.effect("extracts URL, dimensions, MIME, and size", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = stubRouter({
+      const { urls, provideClient } = stubClient({
         "prop=imageinfo": {
           status: 200,
           body: {
@@ -137,7 +114,7 @@ layer(Core.wikimediaLayer)("Commons.getFileInfo", (it) => {
       const result = yield* Commons.getFileInfo(
         "commons.wikimedia.org",
         "Douglas adams portrait.jpg",
-      ).pipe(provideFetch);
+      ).pipe(provideClient);
       expect(result).toEqual(
         Option.some({
           title: "File:Douglas adams portrait.jpg",
@@ -157,7 +134,7 @@ layer(Core.wikimediaLayer)("Commons.getFileInfo", (it) => {
 
   it.effect("drops a media URL on a host outside the allowed family", () =>
     Effect.gen(function* () {
-      const { provideFetch } = stubRouter({
+      const { provideClient } = stubClient({
         "prop=imageinfo": {
           status: 200,
           body: {
@@ -174,7 +151,7 @@ layer(Core.wikimediaLayer)("Commons.getFileInfo", (it) => {
         },
       });
       const result = yield* Commons.getFileInfo("commons.wikimedia.org", "Example.jpg").pipe(
-        provideFetch,
+        provideClient,
       );
       expect(Option.flatMap(result, (info) => info.url)).toEqual(Option.none());
       expect(Option.isSome(result)).toBe(true);
@@ -183,7 +160,7 @@ layer(Core.wikimediaLayer)("Commons.getFileInfo", (it) => {
 
   it.effect("succeeds with None when the file does not exist upstream", () =>
     Effect.gen(function* () {
-      const { provideFetch } = stubRouter({
+      const { provideClient } = stubClient({
         "prop=imageinfo": {
           status: 200,
           body: {
@@ -192,16 +169,16 @@ layer(Core.wikimediaLayer)("Commons.getFileInfo", (it) => {
         },
       });
       expect(
-        yield* Commons.getFileInfo("commons.wikimedia.org", "Nonexistent.jpg").pipe(provideFetch),
+        yield* Commons.getFileInfo("commons.wikimedia.org", "Nonexistent.jpg").pipe(provideClient),
       ).toEqual(Option.none());
     }),
   );
 
   it.effect("rejects a blank filename before any request", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = stubRouter({});
+      const { urls, provideClient } = stubClient({});
       assertInstanceOf(
-        yield* Effect.flip(Commons.getFileInfo("commons.wikimedia.org", "   ").pipe(provideFetch)),
+        yield* Effect.flip(Commons.getFileInfo("commons.wikimedia.org", "   ").pipe(provideClient)),
         Core.InvalidRequest,
       );
       expect(urls).toEqual([]);
@@ -212,10 +189,10 @@ layer(Core.wikimediaLayer)("Commons.getFileInfo", (it) => {
     "rejects the relative-path filename %j before any request",
     (filename) =>
       Effect.gen(function* () {
-        const { urls, provideFetch } = stubRouter({});
+        const { urls, provideClient } = stubClient({});
         assertInstanceOf(
           yield* Effect.flip(
-            Commons.getFileInfo("commons.wikimedia.org", filename).pipe(provideFetch),
+            Commons.getFileInfo("commons.wikimedia.org", filename).pipe(provideClient),
           ),
           Core.InvalidRequest,
         );
@@ -227,10 +204,10 @@ layer(Core.wikimediaLayer)("Commons.getFileInfo", (it) => {
     "rejects the lone-surrogate filename %j before any request",
     (filename) =>
       Effect.gen(function* () {
-        const { urls, provideFetch } = stubRouter({});
+        const { urls, provideClient } = stubClient({});
         assertInstanceOf(
           yield* Effect.flip(
-            Commons.getFileInfo("commons.wikimedia.org", filename).pipe(provideFetch),
+            Commons.getFileInfo("commons.wikimedia.org", filename).pipe(provideClient),
           ),
           Core.InvalidRequest,
         );

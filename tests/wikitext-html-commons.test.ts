@@ -3,8 +3,8 @@
  * (Action), parsed HTML (Rest), and a Commons file URL for a real title —
  * "Douglas Adams" — end to end through the package barrel, against
  * responses recorded from the real Wikimedia APIs
- * (`tests/fixtures/douglas-adams.json`). The network is stubbed at
- * `FetchHttpClient.Fetch`; there is no live network anywhere in this suite
+ * (`tests/fixtures/douglas-adams.json`). The network is stubbed with
+ * `Core.WikimediaClient.layerTest`; there is no live network anywhere in this suite
  * or in CI.
  *
  * @module tests/wikitext-html-commons
@@ -17,7 +17,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient } from "effect/http";
 import { Action, Commons, Core, Rest } from "../src/index.ts";
 import { readFixture } from "./helpers/fixtures.ts";
 
@@ -31,38 +30,18 @@ const Fixtures = Schema.fromJsonString(
   }),
 );
 
-/** The real client over a fetch stub backed by the recorded fixtures, shared by every test in this file. */
+/** The real client answering from the recorded fixtures, shared by every test in this file. */
 const clientLayer = Layer.unwrap(
   Effect.gen(function* () {
     const fixtures = yield* Schema.decodeEffect(Fixtures)(yield* readFixture("douglas-adams.json"));
 
-    /** Routes each stubbed call by a distinguishing substring of its request URL. */
-    const fetch: typeof globalThis.fetch = async (input, init) => {
-      const request = new Request(input, init);
-      const url = request.url;
-      if (url.includes("action=query") && url.includes("prop=revisions")) {
-        return Response.json(fixtures.wikitext);
-      }
-      if (url.includes("prop=imageinfo")) {
-        return Response.json(fixtures.commonsFileInfo);
-      }
-      if (url.includes("/w/rest.php/v1/page/Douglas_Adams/html")) {
-        return new Response(fixtures.restParsedHtml, {
-          status: 200,
-          headers: { "content-type": "text/html; charset=utf-8" },
-        });
-      }
-      if (url.includes("/w/rest.php/v1/page/Douglas_Adams/bare")) {
-        return Response.json(fixtures.restPageMetadata);
-      }
-      return new Response("not found", { status: 404 });
-    };
-
-    return Core.wikimediaClientLayer.pipe(
-      Layer.provide(
-        FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetch))),
-      ),
-    );
+    /** Routes each call by a distinguishing substring of its request URL. */
+    return Core.WikimediaClient.layerTest({
+      "prop=revisions": { body: fixtures.wikitext },
+      "prop=imageinfo": { body: fixtures.commonsFileInfo },
+      "/w/rest.php/v1/page/Douglas_Adams/html": { text: fixtures.restParsedHtml },
+      "/w/rest.php/v1/page/Douglas_Adams/bare": { body: fixtures.restPageMetadata },
+    });
   }),
 ).pipe(Layer.provideMerge(NodeServices.layer));
 

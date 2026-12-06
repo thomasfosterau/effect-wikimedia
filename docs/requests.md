@@ -1,6 +1,6 @@
 # Requests: User-Agent, etiquette and CORS
 
-Every `Action`, `Rest`, `Commons`, `Wikidata` and `Sparql` request goes through `Core.WikimediaClient`, which applies the UA policy, the `maxlag` etiquette and the Action API's `origin=*` (see [Anonymous requests](#anonymous-requests) below), and retries a `429`/`503`/in-body maxlag signal automatically. `Core.wikimediaLayer` is the production layer (over the platform `fetch`); in tests, provide `Core.wikimediaClientLayer` over a stubbed `HttpClient` instead.
+Every `Action`, `Rest`, `Commons`, `Wikidata` and `Sparql` request goes through `Core.WikimediaClient`, which applies the UA policy, the `maxlag` etiquette and the Action API's `origin=*` (see [Anonymous requests](#anonymous-requests) below), and retries a `429`/`503`/in-body maxlag signal automatically. `Core.WikimediaClient.layerFetch` (also exported as `Core.wikimediaLayer`) is the production layer, over the platform `fetch`; `Core.WikimediaClient.layer` (`Core.wikimediaClientLayer`) takes any `HttpClient`. In tests, provide `Core.WikimediaClient.layerTest(routes)`, the real client answering from fixture responses keyed by URL substring, so nothing reaches the network.
 
 ## User-Agent
 

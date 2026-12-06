@@ -1,51 +1,19 @@
 /**
  * Unit tests for the Rest surface (`src/rest.ts`): typed page/revision
  * metadata (JSON) and parsed HTML (`text/html`) for a title or revision.
- * The network is stubbed at `FetchHttpClient.Fetch` — no live network
+ * The network is stubbed with `Core.WikimediaClient.layerTest` — no live network
  * anywhere in this suite.
  *
  * @module tests/rest
  */
 
-import { layer } from "@effect/vitest";
+import { it } from "@effect/vitest";
 import { assertInstanceOf } from "@effect/vitest/utils";
-import { expect } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import { describe, expect } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
-import { FetchHttpClient } from "effect/http";
 import { Core, Rest } from "../src/index.ts";
-
-interface StubRoute {
-  readonly status: number;
-  readonly body: unknown;
-  readonly contentType?: string;
-}
-
-const stubRouter = (routes: Record<string, StubRoute>) => {
-  const urls: string[] = [];
-  const fetch: typeof globalThis.fetch = async (input, init) => {
-    const request = new Request(input, init);
-    urls.push(request.url);
-    return Arr.findFirst(R.keys(routes), (k) => request.url.includes(k)).pipe(
-      Option.flatMap((key) => R.get(routes, key)),
-      Option.match({
-        onNone: () => new Response("", { status: 404 }),
-        onSome: (route) => {
-          const contentType = route.contentType ?? "application/json";
-          return contentType === "application/json"
-            ? Response.json(route.body, { status: route.status })
-            : new Response(String(route.body), {
-                status: route.status,
-                headers: { "content-type": contentType },
-              });
-        },
-      }),
-    );
-  };
-  return { urls, provideFetch: Effect.provideService(FetchHttpClient.Fetch, fetch) };
-};
+import { stubClient } from "./helpers/client.ts";
 
 /**
  * MediaWiki's relative-path title forms (`TitleParser`'s
@@ -72,10 +40,10 @@ const RELATIVE_TITLES = [
  */
 const LONE_SURROGATE_TITLES = ["Foo\uD800Bar", "Foo\uDC00Bar", "\uD83D", "\uDE00\uD83D"];
 
-layer(Core.wikimediaLayer)("Rest.getPageMetadata", (it) => {
+describe("Rest.getPageMetadata", () => {
   it.effect("extracts page identity metadata", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = stubRouter({
+      const { urls, provideClient } = stubClient({
         "/page/Douglas_Adams": {
           status: 200,
           body: {
@@ -93,7 +61,7 @@ layer(Core.wikimediaLayer)("Rest.getPageMetadata", (it) => {
         },
       });
       const result = yield* Rest.getPageMetadata("en.wikipedia.org", "Douglas Adams").pipe(
-        provideFetch,
+        provideClient,
       );
       expect(result).toEqual({
         pageId: Option.some(42),
@@ -112,10 +80,10 @@ layer(Core.wikimediaLayer)("Rest.getPageMetadata", (it) => {
     "fails with RequestFailed on a REST 404 rather than decoding a synthetic empty page",
     () =>
       Effect.gen(function* () {
-        const { provideFetch } = stubRouter({});
+        const { provideClient } = stubClient({});
         assertInstanceOf(
           yield* Effect.flip(
-            Rest.getPageMetadata("en.wikipedia.org", "Nonexistent").pipe(provideFetch),
+            Rest.getPageMetadata("en.wikipedia.org", "Nonexistent").pipe(provideClient),
           ),
           Core.RequestFailed,
         );
@@ -124,9 +92,9 @@ layer(Core.wikimediaLayer)("Rest.getPageMetadata", (it) => {
 
   it.effect("rejects a blank title before any request", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = stubRouter({});
+      const { urls, provideClient } = stubClient({});
       assertInstanceOf(
-        yield* Effect.flip(Rest.getPageMetadata("en.wikipedia.org", "   ").pipe(provideFetch)),
+        yield* Effect.flip(Rest.getPageMetadata("en.wikipedia.org", "   ").pipe(provideClient)),
         Core.InvalidRequest,
       );
       expect(urls).toEqual([]);
@@ -137,9 +105,9 @@ layer(Core.wikimediaLayer)("Rest.getPageMetadata", (it) => {
     "rejects the relative-path title %j before any request",
     (title) =>
       Effect.gen(function* () {
-        const { urls, provideFetch } = stubRouter({});
+        const { urls, provideClient } = stubClient({});
         assertInstanceOf(
-          yield* Effect.flip(Rest.getPageMetadata("en.wikipedia.org", title).pipe(provideFetch)),
+          yield* Effect.flip(Rest.getPageMetadata("en.wikipedia.org", title).pipe(provideClient)),
           Core.InvalidRequest,
         );
         expect(urls).toEqual([]);
@@ -148,15 +116,15 @@ layer(Core.wikimediaLayer)("Rest.getPageMetadata", (it) => {
 
   it.effect("requests a title that merely contains dots at its own path", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = stubRouter({});
+      const { urls, provideClient } = stubClient({});
       const requestBoth = (title: string) =>
         Effect.gen(function* () {
           assertInstanceOf(
-            yield* Effect.flip(Rest.getPageMetadata("en.wikipedia.org", title).pipe(provideFetch)),
+            yield* Effect.flip(Rest.getPageMetadata("en.wikipedia.org", title).pipe(provideClient)),
             Core.RequestFailed,
           );
           assertInstanceOf(
-            yield* Effect.flip(Rest.getParsedHtml("en.wikipedia.org", title).pipe(provideFetch)),
+            yield* Effect.flip(Rest.getParsedHtml("en.wikipedia.org", title).pipe(provideClient)),
             Core.RequestFailed,
           );
         });
@@ -175,9 +143,9 @@ layer(Core.wikimediaLayer)("Rest.getPageMetadata", (it) => {
     "rejects the lone-surrogate title %j before any request",
     (title) =>
       Effect.gen(function* () {
-        const { urls, provideFetch } = stubRouter({});
+        const { urls, provideClient } = stubClient({});
         assertInstanceOf(
-          yield* Effect.flip(Rest.getPageMetadata("en.wikipedia.org", title).pipe(provideFetch)),
+          yield* Effect.flip(Rest.getPageMetadata("en.wikipedia.org", title).pipe(provideClient)),
           Core.InvalidRequest,
         );
         expect(urls).toEqual([]);
@@ -189,13 +157,13 @@ layer(Core.wikimediaLayer)("Rest.getPageMetadata", (it) => {
     "rejects the illegal-character title %j before any request",
     (title) =>
       Effect.gen(function* () {
-        const { urls, provideFetch } = stubRouter({});
+        const { urls, provideClient } = stubClient({});
         assertInstanceOf(
-          yield* Effect.flip(Rest.getPageMetadata("en.wikipedia.org", title).pipe(provideFetch)),
+          yield* Effect.flip(Rest.getPageMetadata("en.wikipedia.org", title).pipe(provideClient)),
           Core.InvalidRequest,
         );
         assertInstanceOf(
-          yield* Effect.flip(Rest.getParsedHtml("en.wikipedia.org", title).pipe(provideFetch)),
+          yield* Effect.flip(Rest.getParsedHtml("en.wikipedia.org", title).pipe(provideClient)),
           Core.InvalidRequest,
         );
         expect(urls).toEqual([]);
@@ -204,16 +172,16 @@ layer(Core.wikimediaLayer)("Rest.getPageMetadata", (it) => {
 
   it.effect("requests a title with a valid surrogate pair at its percent-encoded path", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = stubRouter({});
+      const { urls, provideClient } = stubClient({});
       assertInstanceOf(
         yield* Effect.flip(
-          Rest.getPageMetadata("en.wikipedia.org", "Smile \u{1F600}").pipe(provideFetch),
+          Rest.getPageMetadata("en.wikipedia.org", "Smile \u{1F600}").pipe(provideClient),
         ),
         Core.RequestFailed,
       );
       assertInstanceOf(
         yield* Effect.flip(
-          Rest.getParsedHtml("en.wikipedia.org", "Smile \u{1F600}").pipe(provideFetch),
+          Rest.getParsedHtml("en.wikipedia.org", "Smile \u{1F600}").pipe(provideClient),
         ),
         Core.RequestFailed,
       );
@@ -225,10 +193,10 @@ layer(Core.wikimediaLayer)("Rest.getPageMetadata", (it) => {
   );
 });
 
-layer(Core.wikimediaLayer)("Rest.getRevisionMetadata", (it) => {
+describe("Rest.getRevisionMetadata", () => {
   it.effect("extracts revision identity metadata", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = stubRouter({
+      const { urls, provideClient } = stubClient({
         "/revision/987654/bare": {
           status: 200,
           body: {
@@ -242,7 +210,9 @@ layer(Core.wikimediaLayer)("Rest.getRevisionMetadata", (it) => {
           },
         },
       });
-      const result = yield* Rest.getRevisionMetadata("en.wikipedia.org", 987654).pipe(provideFetch);
+      const result = yield* Rest.getRevisionMetadata("en.wikipedia.org", 987654).pipe(
+        provideClient,
+      );
       expect(result).toEqual({
         revisionId: 987654,
         pageId: Option.some(42),
@@ -260,9 +230,9 @@ layer(Core.wikimediaLayer)("Rest.getRevisionMetadata", (it) => {
 
   it.effect("rejects a non-positive revision id before any request", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = stubRouter({});
+      const { urls, provideClient } = stubClient({});
       assertInstanceOf(
-        yield* Effect.flip(Rest.getRevisionMetadata("en.wikipedia.org", -1).pipe(provideFetch)),
+        yield* Effect.flip(Rest.getRevisionMetadata("en.wikipedia.org", -1).pipe(provideClient)),
         Core.InvalidRequest,
       );
       expect(urls).toEqual([]);
@@ -270,19 +240,18 @@ layer(Core.wikimediaLayer)("Rest.getRevisionMetadata", (it) => {
   );
 });
 
-layer(Core.wikimediaLayer)("Rest.getParsedHtml", (it) => {
+describe("Rest.getParsedHtml", () => {
   it.effect("returns the raw HTML body for a title", () =>
     Effect.gen(function* () {
       const html = "<html><body><p>Douglas Adams was a writer.</p></body></html>";
-      const { urls, provideFetch } = stubRouter({
+      const { urls, provideClient } = stubClient({
         "/page/Douglas_Adams/html": {
           status: 200,
-          body: html,
-          contentType: "text/html; charset=utf-8",
+          text: html,
         },
       });
       const result = yield* Rest.getParsedHtml("en.wikipedia.org", "Douglas Adams").pipe(
-        provideFetch,
+        provideClient,
       );
       expect(result).toBe(html);
       expect(urls[0]).toContain("/w/rest.php/v1/page/Douglas_Adams/html");
@@ -291,10 +260,10 @@ layer(Core.wikimediaLayer)("Rest.getParsedHtml", (it) => {
 
   it.effect("fails with RequestFailed on a non-2xx status", () =>
     Effect.gen(function* () {
-      const { provideFetch } = stubRouter({});
+      const { provideClient } = stubClient({});
       assertInstanceOf(
         yield* Effect.flip(
-          Rest.getParsedHtml("en.wikipedia.org", "Nonexistent").pipe(provideFetch),
+          Rest.getParsedHtml("en.wikipedia.org", "Nonexistent").pipe(provideClient),
         ),
         Core.RequestFailed,
       );
@@ -305,9 +274,9 @@ layer(Core.wikimediaLayer)("Rest.getParsedHtml", (it) => {
     "rejects the relative-path title %j before any request",
     (title) =>
       Effect.gen(function* () {
-        const { urls, provideFetch } = stubRouter({});
+        const { urls, provideClient } = stubClient({});
         assertInstanceOf(
-          yield* Effect.flip(Rest.getParsedHtml("en.wikipedia.org", title).pipe(provideFetch)),
+          yield* Effect.flip(Rest.getParsedHtml("en.wikipedia.org", title).pipe(provideClient)),
           Core.InvalidRequest,
         );
         expect(urls).toEqual([]);
@@ -318,9 +287,9 @@ layer(Core.wikimediaLayer)("Rest.getParsedHtml", (it) => {
     "rejects the lone-surrogate title %j before any request",
     (title) =>
       Effect.gen(function* () {
-        const { urls, provideFetch } = stubRouter({});
+        const { urls, provideClient } = stubClient({});
         assertInstanceOf(
-          yield* Effect.flip(Rest.getParsedHtml("en.wikipedia.org", title).pipe(provideFetch)),
+          yield* Effect.flip(Rest.getParsedHtml("en.wikipedia.org", title).pipe(provideClient)),
           Core.InvalidRequest,
         );
         expect(urls).toEqual([]);
@@ -328,27 +297,26 @@ layer(Core.wikimediaLayer)("Rest.getParsedHtml", (it) => {
   );
 });
 
-layer(Core.wikimediaLayer)("Rest.getRevisionHtml", (it) => {
+describe("Rest.getRevisionHtml", () => {
   it.effect("returns the raw HTML body for a revision", () =>
     Effect.gen(function* () {
       const html = "<html><body><p>revision content</p></body></html>";
-      const { provideFetch } = stubRouter({
+      const { provideClient } = stubClient({
         "/revision/987654/html": {
           status: 200,
-          body: html,
-          contentType: "text/html; charset=utf-8",
+          text: html,
         },
       });
-      const result = yield* Rest.getRevisionHtml("en.wikipedia.org", 987654).pipe(provideFetch);
+      const result = yield* Rest.getRevisionHtml("en.wikipedia.org", 987654).pipe(provideClient);
       expect(result).toBe(html);
     }),
   );
 
   it.effect("rejects a non-integer revision id before any request", () =>
     Effect.gen(function* () {
-      const { urls, provideFetch } = stubRouter({});
+      const { urls, provideClient } = stubClient({});
       assertInstanceOf(
-        yield* Effect.flip(Rest.getRevisionHtml("en.wikipedia.org", 1.5).pipe(provideFetch)),
+        yield* Effect.flip(Rest.getRevisionHtml("en.wikipedia.org", 1.5).pipe(provideClient)),
         Core.InvalidRequest,
       );
       expect(urls).toEqual([]);
