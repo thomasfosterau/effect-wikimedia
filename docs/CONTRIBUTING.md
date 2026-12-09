@@ -35,11 +35,11 @@ Every external version lives in the `pnpm-workspace.yaml` catalog; never edit on
 - Errors are `Schema.TaggedError` classes with a brand type argument. Relative imports carry `.ts`.
 - Fix lint findings in code; a rule is relaxed only in `vite.config.ts`, scoped, with its reason.
 - Comments: a short file header only where it adds context; doc comments on exports where they add to IntelliSense (description first, then tags; TypeDoc needs every export documented and every `{@link}` resolvable in the published surface). Inline comments only for the non-obvious. No references to issues, PRs or history.
-- Tests take `it` / `layer` from `@effect/vitest` and the rest from `vite-plus/test`. Never hit the network: use the fixtures in `tests/fixtures/` and stub `FetchHttpClient.Fetch`. Test logic and edge cases, not what the type system already checks.
+- Tests follow the shared [testing policy](https://github.com/thomasfosterau/create/blob/trunk/docs/testing.md). They take `it` / `layer` from `@effect/vitest` and the rest from `vite-plus/test`. Never hit the network: use the fixtures in `tests/fixtures/` and stub `FetchHttpClient.Fetch`. Test logic and edge cases, not what the type system already checks.
 
 ## Before pushing
 
-Run `vp run ci`. CI ([ci.yml](../.github/workflows/ci.yml)) runs it on Node `lts` and `latest` with no secrets. Workflows pin each action to a full commit SHA with its version in a comment (`uses: actions/checkout@<sha> # v7.0.1`); Dependabot updates both. `uvx zizmor --offline .github` audits the workflows.
+Run `vp run ci`. CI ([ci.yml](../.github/workflows/ci.yml)) runs it on Node `lts`, and `vp run ci:node` (the suites, build and `check:dist`) on `latest`, with no secrets; the dev container builds only when its inputs change. Workflows pin each action to a full commit SHA with its version in a comment (`uses: actions/checkout@<sha> # v7.0.1`); Dependabot updates both. `uvx zizmor --offline .github` audits the workflows.
 
 ## Dependencies
 
