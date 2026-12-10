@@ -1,5 +1,42 @@
 # @thomasfosterau/effect-wikimedia
 
+## 0.12.0
+
+### Minor Changes
+
+- 324c65f: Add `Wikidata.getEntity`, which fetches one entity and batches it with the lookups running at the same time: concurrent calls with the same host, options and retry policy share one `wbgetentities` request of up to 50 ids. `Wikidata.getEntities` keeps its own chunking for a list of ids you already hold.
+
+  `WikidataLookup.enrich`, `facts` and `classify` now look up their item through `getEntity`, so running many of them concurrently sends one request per 50 items instead of one per item. No migration is needed.
+
+- 9f8219a: `Core.WikimediaClient` gains a per-attempt time limit, `Core.RequestTimeout` (2 minutes by default); an attempt that runs over fails as `Core.RequestFailed` with a `TimeoutFailure` reason and isn't retried. The `maxlag` retry is now an `Effect.retry` over `Core.maxlagSchedule(options)`, a `Schedule` you can combine with your own, and its default comes from `Core.RetryPolicy`, a reference you can set for a whole program with `Effect.provideService(Core.RetryPolicy, options)` instead of passing `retry` to each call; a `retry` argument still wins. Each wait is logged at `Debug` level, and each attempt runs in a `WikimediaClient.attempt` span annotated with the host, path and status. `Core.userAgentFromConfig` sets `Core.UserAgent` from `WIKIMEDIA_USER_AGENT`.
+- 956ef92: Add generic building blocks for importing an entity from a Wikidata item or a Wikipedia article.
+
+  - `Action.getWikibaseItem` resolves a page title to its Wikidata item, following redirects, and `Action.getLeadExtract` returns a page's lead section as plain text with its URL, revision id and item.
+  - `WikidataLookup` gains `resolveArticle` (a Wikipedia URL or title to its QID), `classify` (which of a caller's classes an item is an instance of, and at what `subclass of` depth, walked through batched `wbgetentities` calls), `facts` (typed `StatementFact`s for any list of properties) and `leadSummary`.
+  - `searchByLabel` candidates now carry `instanceOf`, from one extra batched claims fetch.
+  - `enrich` takes a `language` option and its result gains `terms`: the label, description and aliases in that language, and the item's sitelinks.
+
+  Breaking: `WikidataLookup` has new methods, so a hand-written implementation of the service must add them; `WikidataFacts` has a new `terms` field; and `InvalidQuery.kind` has two new values, `"language"` and `"article"`.
+
+- 80fec2d: `Core.WikimediaClient` now sends at most `Core.MaxConcurrentRequests` attempts (default `Core.DEFAULT_MAX_CONCURRENT_REQUESTS`, 2) to any one host at a time, as Wikimedia's API etiquette asks; further calls wait for a free slot. Each host has its own limit, a request waiting out a `Retry-After` gives up its slot, and waiting for a slot doesn't count towards `Core.RequestTimeout`.
+
+  **Migrating:** a program that fans many calls out to one host now runs at most two of them at once, so it may take longer. Nothing else changes. The client reads the limit when its layer is built: set it with `Core.wikimediaLayer.pipe(Layer.provide(Layer.succeed(Core.MaxConcurrentRequests, n)))`, and build the layer once so every call shares one set of slots.
+
+- 9f8219a: **Breaking:** `Core.RequestFailed` now carries a tagged `reason` (`HttpStatusFailure` with the `status`, `TransportFailure`, `DecodeFailure` or the new `TimeoutFailure`) in place of its `description` field, so a caller can tell a 404 from a changed response shape without matching strings. Recover from one reason with `Effect.catchReason("RequestFailed", "HttpStatusFailure", …)`.
+
+  Migration: `error.description` still reads the same text, now derived from the reason. Code that constructs the error, such as a stubbed `WikimediaClient` in tests, passes a reason instead: replace `new Core.RequestFailed({ description: "wikimedia returned HTTP 404" })` with `new Core.RequestFailed({ reason: new Core.HttpStatusFailure({ status: 404 }) })`, and a decode or transport failure with `new Core.DecodeFailure({ cause })` or `new Core.TransportFailure({ cause })`.
+
+- 5cc4d8d: Add `Action.SiteTextConfigCache`, built with `Action.siteTextConfigCacheLayer(options?)`: a per-wiki cache of `getSiteTextConfig`, with `getSiteTextConfig`, `getHiddenLinkPrefixes` and `getRedirectAliases` methods that share one siteinfo request per host. Concurrent lookups for a host share one request, a failure is not kept, and entries last `DEFAULT_SITE_TEXT_CONFIG_TTL` (6 hours) for up to `DEFAULT_SITE_TEXT_CONFIG_CAPACITY` (1000) wikis unless `timeToLive` / `capacity` say otherwise. The uncached functions are unchanged.
+
+  Fix a `ReferenceError` in `Action.getWikibaseItem` and `Action.getLeadExtract`.
+
+- be5dd5e: `Core.WikimediaClient` gains layer statics in Effect's service style: `WikimediaClient.layer` (over any `HttpClient`), `WikimediaClient.layerFetch` (over the platform `fetch`) and `WikimediaClient.layerTest(routes, options)`, the real client answering from fixture responses instead of the network, for testing code that uses this package. `routes` maps URL substrings to `Core.WikimediaTestResponse`s (status, a JSON `body` or a `text` body, headers; an array answers in turn), or is a function from the outgoing `Request` to one; `options.onRequest` sees each request as sent. `Core.wikimediaClientLayer` and `Core.wikimediaLayer` stay, as aliases of `WikimediaClient.layer` and `WikimediaClient.layerFetch`, so no migration is needed.
+
+### Patch Changes
+
+- f145c1c: Depend on `@thomasfosterau/effect-parse` `^0.7.0`, so an app on effect-parse 0.7 keeps one copy of it. The wikitext parser uses none of the APIs 0.7 changed.
+- 160b134: `Dumps.MultistreamPageRecordsOptions.concurrency` documents its memory cost, and why `"unbounded"` is a poor choice.
+
 ## 0.11.0
 
 ### Minor Changes
