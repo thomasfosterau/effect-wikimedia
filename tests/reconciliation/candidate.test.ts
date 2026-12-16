@@ -87,11 +87,19 @@ describe("normaliseExternalIdValue", () => {
       "0000-0002-1825-0097",
     );
     expect(Option.getOrNull(normaliseExternalIdValue("113230702"))).toBe("113230702");
+    expect(Option.getOrNull(normaliseExternalIdValue(" 0000 0001 2144 1970 "))).toBe(
+      "0000 0001 2144 1970",
+    );
   });
 
   it.each([
     ["a pipe that would OR a second statement", "113230702|haswbstatement:P31=Q5"],
     ["a control character", "1132\u000030702"],
+    ["a quote that would end the quoted clause", '1" intitle:Foo'],
+    ["a backslash that would escape the closing quote", "1\\"],
+    ["a trailing star that would make a prefix query", "11323*"],
+    ["a tab", "1\tintitle:Foo"],
+    ["a run of spaces", "1  2"],
     ["empty", ""],
     ["an over-long value", "a".repeat(300)],
   ])("rejects %s", (_label, value) => {
