@@ -363,12 +363,12 @@ const makeWikidataLookup = Effect.fnUntraced(function* () {
     const property = propertyId.value;
     const value = idValue.value;
 
-    // `haswbstatement:P<prop>=<value>` is the cheap "items carrying this
-    // identifier" search. Both halves are validated above; the whole
-    // clause is still handed to effect-wikimedia as a single query
-    // parameter value, never interpolated into a path.
+    // `haswbstatement:"P<prop>=<value>"` is the cheap "items carrying this
+    // identifier" search. Both halves are validated above, and the quotes
+    // keep a space or `:` in the value from starting another CirrusSearch
+    // keyword.
     const hits = yield* run(
-      Action.search(WIKIDATA_HOST, `haswbstatement:${property}=${value}`, {
+      Action.search(WIKIDATA_HOST, `haswbstatement:"${property}=${value}"`, {
         limit: MAX_CANDIDATES,
       }),
     );

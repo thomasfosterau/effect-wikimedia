@@ -154,22 +154,21 @@ export function normalisePropertyId(raw: string): Option.Option<string> {
 
 /**
  * Validates an external-identifier **value** for use in a
- * `haswbstatement:P<prop>=<value>` search clause.
+ * `haswbstatement:"P<prop>=<value>"` search clause.
  *
  * External identifier values (VIAF numbers, ISNIs, ORCIDs, …) are short
- * tokens. We accept a conservative character class — letters, digits, and
- * a handful of separators that appear in real identifiers (`-`, `.`, `:`,
- * `/`, `_`, space) — and reject control characters, the `|` that would
- * inject an extra search term, and anything over a sane length. The value
- * is percent-encoded by `URLSearchParams` before transmission; this is
- * the belt to that braces, refusing a hostile value before the request is
- * even built.
+ * tokens. We accept a conservative character class: letters, digits, and
+ * the separators that appear in real identifiers (`-`, `.`, `:`, `/`, `_`,
+ * and single spaces, as in ISNIs). Everything CirrusSearch treats as syntax
+ * inside a quoted keyword value is refused: `"` and `\` (which would end
+ * or escape the quoting), `|` (which ORs a second statement), `*` (a
+ * prefix query), control characters and runs of whitespace. The caller
+ * quotes the clause, so a space or `:` can't start another keyword.
  */
 export function normaliseExternalIdValue(raw: string): Option.Option<string> {
-  // Rejects ASCII control characters defensively. `haswbstatement` uses `|`
-  // to OR terms; refuse it so a value can never smuggle a second statement
-  // clause into the search.
-  return Option.filter(trimmedToken(raw), (token) => /^[A-Za-z0-9 ._:/-]+$/.test(token));
+  return Option.filter(trimmedToken(raw), (token) =>
+    /^[A-Za-z0-9._:/-]+(?: [A-Za-z0-9._:/-]+)*$/.test(token),
+  );
 }
 
 // ── Enrich: the fact union + extraction helpers ──────────

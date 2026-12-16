@@ -313,7 +313,7 @@ layer(stubLookupLayer)("WikidataLookup.searchByIdentifier", (it) => {
           },
         ]);
         // The statement clause travelled as the search query parameter.
-        expect(requests[0]?.params?.srsearch).toContain("haswbstatement");
+        expect(requests[0]?.params?.srsearch).toBe('haswbstatement:"P214=113230702"');
         // Exactly one enrichment call, with the de-duplicated id.
         const enrich = requests.find((r) => r.params?.action === "wbgetentities");
         expect(enrich?.params?.ids).toBe("Q42");
@@ -458,6 +458,18 @@ layer(stubLookupLayer)("WikidataLookup.searchByIdentifier", (it) => {
         InvalidQuery,
       );
       expect(requests).toEqual([]);
+    }),
+  );
+
+  it.effect("quotes a value with spaces so it can't add another search keyword", () =>
+    Effect.gen(function* () {
+      const { requests, provideStub } = stubClient({
+        "list=search": { body: { query: { search: [] } } },
+      });
+      yield* withLookup(provideStub, (lookup) =>
+        lookup.searchByIdentifier({ property: "p214", value: "123 intitle:Foo" }),
+      );
+      expect(requests[0]?.params?.srsearch).toBe('haswbstatement:"P214=123 intitle:Foo"');
     }),
   );
 
