@@ -39,6 +39,8 @@ const MARKERS = {
   wikidata: ["Wikidata.getEntities", "Wikidata.searchEntities"],
   sparql: ["Sparql.query"],
   edit: ["Edit.page", "Edit.entity", "Edit.csrfToken"],
+  // EventStreams has no `Effect.fn`: its metric name and host are its own.
+  eventStreams: ["wikimedia_eventstreams_skipped", "stream.wikimedia.org"],
   // Literals unique to the Dumps modules, on the referenced pipeline paths —
   // one per sub-module (entities / xml / sources). Their presence proves the
   // Dumps surface bundled; their absence proves it did not.
@@ -60,6 +62,7 @@ type Surface =
   | "Wikidata"
   | "Sparql"
   | "Edit"
+  | "EventStreams"
   | "Dumps"
   | "Reconciliation"
   | "Wikitext";
@@ -81,6 +84,7 @@ const bundleImporting = Effect.fn("bundleImporting")(function* (namespace: Surfa
     Wikidata: `import { Wikidata } from "./index";\nconsole.log(Wikidata.getEntities, Wikidata.searchEntities);\n`,
     Sparql: `import { Sparql } from "./index";\nconsole.log(Sparql.query, Sparql.hasLimitClause);\n`,
     Edit: `import { Edit } from "./index";\nconsole.log(Edit.page, Edit.entity, Edit.csrfToken);\n`,
+    EventStreams: `import { EventStreams } from "./index";\nconsole.log(EventStreams.stream, EventStreams.RecentChange);\n`,
     Dumps: `import { Dumps } from "./index";\nconsole.log(Dumps.entityRecords, Dumps.pageRecords, Dumps.incrementalRecords, Dumps.fromFile, Dumps.gunzip);\n`,
     Reconciliation: `import { Reconciliation } from "./index";\nconsole.log(Reconciliation.WikidataLookup, Reconciliation.wikidataLookupLayer);\n`,
     Wikitext: `import { Wikitext } from "./index";\nconsole.log(Wikitext.parse, Wikitext.stripToText, Wikitext.serialize);\n`,
@@ -125,6 +129,7 @@ const SURFACES: readonly {
     own: MARKERS.action,
     foreign: [
       MARKERS.edit,
+      MARKERS.eventStreams,
       MARKERS.rest,
       MARKERS.commons,
       MARKERS.wikidata,
@@ -139,6 +144,7 @@ const SURFACES: readonly {
     own: MARKERS.rest,
     foreign: [
       MARKERS.edit,
+      MARKERS.eventStreams,
       MARKERS.action,
       MARKERS.commons,
       MARKERS.wikidata,
@@ -153,6 +159,7 @@ const SURFACES: readonly {
     own: MARKERS.commons,
     foreign: [
       MARKERS.edit,
+      MARKERS.eventStreams,
       MARKERS.action,
       MARKERS.rest,
       MARKERS.wikidata,
@@ -167,6 +174,7 @@ const SURFACES: readonly {
     own: MARKERS.wikidata,
     foreign: [
       MARKERS.edit,
+      MARKERS.eventStreams,
       MARKERS.action,
       MARKERS.rest,
       MARKERS.commons,
@@ -181,6 +189,7 @@ const SURFACES: readonly {
     own: MARKERS.sparql,
     foreign: [
       MARKERS.edit,
+      MARKERS.eventStreams,
       MARKERS.action,
       MARKERS.rest,
       MARKERS.commons,
@@ -195,6 +204,22 @@ const SURFACES: readonly {
     namespace: "Edit",
     own: MARKERS.edit,
     foreign: [
+      MARKERS.eventStreams,
+      MARKERS.action,
+      MARKERS.rest,
+      MARKERS.commons,
+      MARKERS.wikidata,
+      MARKERS.sparql,
+      MARKERS.dumps,
+      MARKERS.reconciliation,
+      MARKERS.wikitext,
+    ],
+  },
+  {
+    namespace: "EventStreams",
+    own: MARKERS.eventStreams,
+    foreign: [
+      MARKERS.edit,
       MARKERS.action,
       MARKERS.rest,
       MARKERS.commons,
@@ -213,6 +238,7 @@ const SURFACES: readonly {
     own: MARKERS.dumps,
     foreign: [
       MARKERS.edit,
+      MARKERS.eventStreams,
       MARKERS.action,
       MARKERS.rest,
       MARKERS.commons,
@@ -229,6 +255,7 @@ const SURFACES: readonly {
     own: MARKERS.reconciliation,
     foreign: [
       MARKERS.edit,
+      MARKERS.eventStreams,
       MARKERS.rest,
       MARKERS.commons,
       MARKERS.sparql,
@@ -242,6 +269,7 @@ const SURFACES: readonly {
     own: MARKERS.wikitext,
     foreign: [
       MARKERS.edit,
+      MARKERS.eventStreams,
       MARKERS.action,
       MARKERS.rest,
       MARKERS.commons,

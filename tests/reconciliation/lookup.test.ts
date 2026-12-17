@@ -37,6 +37,7 @@ import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as Core from "../../src/core/index.ts";
 import {
@@ -120,6 +121,7 @@ const stubWikimediaClient = Layer.succeed(Core.WikimediaClient, {
         reason: new Core.TransportFailure({ cause: "getText not stubbed" }),
       }),
     ),
+  getStream: () => Stream.die("stubWikimediaClient: unexpected getStream"),
   postForm: () =>
     Effect.fail(
       new Core.RequestFailed({

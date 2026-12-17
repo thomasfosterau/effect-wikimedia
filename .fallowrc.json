@@ -26,6 +26,7 @@
       { "name": "wikidata", "patterns": ["src/wikidata/**"] },
       { "name": "sparql", "patterns": ["src/sparql.ts"] },
       { "name": "edit", "patterns": ["src/edit/**"] },
+      { "name": "eventStreams", "patterns": ["src/event-streams.ts"] },
       { "name": "wikitext", "patterns": ["src/wikitext/**"] },
       { "name": "dumps", "patterns": ["src/dumps/**"] },
       { "name": "reconciliation", "patterns": ["src/reconciliation/**"] }
@@ -38,6 +39,7 @@
       { "from": "wikidata", "allow": ["core"] },
       { "from": "sparql", "allow": ["core"] },
       { "from": "edit", "allow": ["core", "wikidata"] },
+      { "from": "eventStreams", "allow": ["core"] },
       { "from": "wikitext", "allow": [] },
       { "from": "dumps", "allow": ["core", "wikidata"] },
       { "from": "reconciliation", "allow": ["core", "action", "wikidata"] }

@@ -22,6 +22,9 @@
  *   (batched, 50-id chunking) and `wbsearchentities`.
  * - **`Edit`** — writes as an authenticated user: page edits and Wikidata
  *   entity edits, with CSRF tokens and edit-conflict detection.
+ * - **`EventStreams`** — Wikimedia's change feeds (`recentchange`,
+ *   `page-create`, …) as a `Stream` of typed events that resumes after a
+ *   dropped connection.
  * - **`Sparql`** — the Wikidata Query Service (WDQS) SPARQL client: typed
  *   result terms and a LIMIT-enforcing query helper.
  * - **`Wikitext`** — a pure wikitext → typed AST parser, written with the
@@ -54,6 +57,7 @@ export * as Commons from "./commons.ts";
 export * as Core from "./core/index.ts";
 export * as Dumps from "./dumps/index.ts";
 export * as Edit from "./edit/index.ts";
+export * as EventStreams from "./event-streams.ts";
 export * as Reconciliation from "./reconciliation/index.ts";
 export * as Rest from "./rest.ts";
 export * as Sparql from "./sparql.ts";

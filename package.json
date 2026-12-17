@@ -64,6 +64,10 @@
       "types": "./dist/dumps/index.d.ts",
       "import": "./dist/dumps/index.js"
     },
+    "./EventStreams": {
+      "types": "./dist/event-streams.d.ts",
+      "import": "./dist/event-streams.js"
+    },
     "./Reconciliation": {
       "types": "./dist/reconciliation/index.d.ts",
       "import": "./dist/reconciliation/index.js"
