@@ -23,6 +23,7 @@ import {
   Commons,
   Core,
   Dumps,
+  Edit,
   Reconciliation,
   Rest,
   Sparql,
@@ -131,6 +132,15 @@ assert<
   Equals<
     ReturnType<typeof Sparql.query>,
     Effect.Effect<Sparql.SparqlResults, Core.WikimediaError, Core.WikimediaClient>
+  >
+>();
+
+// --- Edit -------------------------------------------------------------------
+
+assert<
+  Equals<
+    ReturnType<typeof Edit.page>,
+    Effect.Effect<Edit.EditResult, Core.WikimediaError | Edit.EditConflict, Core.WikimediaClient>
   >
 >();
 

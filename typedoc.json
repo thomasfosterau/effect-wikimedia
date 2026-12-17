@@ -39,6 +39,8 @@
     "Core.RequestFailed.__type.brand",
     "Core.RateLimited.brand",
     "Core.RateLimited.__type.brand",
+    "Edit.EditConflict.brand",
+    "Edit.EditConflict.__type.brand",
     "Core.AuthFailed.brand",
     "Core.AuthFailed.__type.brand",
     "Core.HttpStatusFailure.brand",

@@ -38,6 +38,7 @@ const MARKERS = {
   commons: ["Commons.getFileInfo"],
   wikidata: ["Wikidata.getEntities", "Wikidata.searchEntities"],
   sparql: ["Sparql.query"],
+  edit: ["Edit.page", "Edit.entity", "Edit.csrfToken"],
   // Literals unique to the Dumps modules, on the referenced pipeline paths —
   // one per sub-module (entities / xml / sources). Their presence proves the
   // Dumps surface bundled; their absence proves it did not.
@@ -58,6 +59,7 @@ type Surface =
   | "Commons"
   | "Wikidata"
   | "Sparql"
+  | "Edit"
   | "Dumps"
   | "Reconciliation"
   | "Wikitext";
@@ -78,6 +80,7 @@ const bundleImporting = Effect.fn("bundleImporting")(function* (namespace: Surfa
     Commons: `import { Commons } from "./index";\nconsole.log(Commons.getFileInfo, Commons.filePathUrl);\n`,
     Wikidata: `import { Wikidata } from "./index";\nconsole.log(Wikidata.getEntities, Wikidata.searchEntities);\n`,
     Sparql: `import { Sparql } from "./index";\nconsole.log(Sparql.query, Sparql.hasLimitClause);\n`,
+    Edit: `import { Edit } from "./index";\nconsole.log(Edit.page, Edit.entity, Edit.csrfToken);\n`,
     Dumps: `import { Dumps } from "./index";\nconsole.log(Dumps.entityRecords, Dumps.pageRecords, Dumps.incrementalRecords, Dumps.fromFile, Dumps.gunzip);\n`,
     Reconciliation: `import { Reconciliation } from "./index";\nconsole.log(Reconciliation.WikidataLookup, Reconciliation.wikidataLookupLayer);\n`,
     Wikitext: `import { Wikitext } from "./index";\nconsole.log(Wikitext.parse, Wikitext.stripToText, Wikitext.serialize);\n`,
@@ -121,6 +124,7 @@ const SURFACES: readonly {
     namespace: "Action",
     own: MARKERS.action,
     foreign: [
+      MARKERS.edit,
       MARKERS.rest,
       MARKERS.commons,
       MARKERS.wikidata,
@@ -134,6 +138,7 @@ const SURFACES: readonly {
     namespace: "Rest",
     own: MARKERS.rest,
     foreign: [
+      MARKERS.edit,
       MARKERS.action,
       MARKERS.commons,
       MARKERS.wikidata,
@@ -147,6 +152,7 @@ const SURFACES: readonly {
     namespace: "Commons",
     own: MARKERS.commons,
     foreign: [
+      MARKERS.edit,
       MARKERS.action,
       MARKERS.rest,
       MARKERS.wikidata,
@@ -160,6 +166,7 @@ const SURFACES: readonly {
     namespace: "Wikidata",
     own: MARKERS.wikidata,
     foreign: [
+      MARKERS.edit,
       MARKERS.action,
       MARKERS.rest,
       MARKERS.commons,
@@ -173,10 +180,26 @@ const SURFACES: readonly {
     namespace: "Sparql",
     own: MARKERS.sparql,
     foreign: [
+      MARKERS.edit,
       MARKERS.action,
       MARKERS.rest,
       MARKERS.commons,
       MARKERS.wikidata,
+      MARKERS.dumps,
+      MARKERS.reconciliation,
+      MARKERS.wikitext,
+    ],
+  },
+  {
+    // Edit imports only Wikidata's types, so no Wikidata code reaches it.
+    namespace: "Edit",
+    own: MARKERS.edit,
+    foreign: [
+      MARKERS.action,
+      MARKERS.rest,
+      MARKERS.commons,
+      MARKERS.wikidata,
+      MARKERS.sparql,
       MARKERS.dumps,
       MARKERS.reconciliation,
       MARKERS.wikitext,
@@ -189,6 +212,7 @@ const SURFACES: readonly {
     namespace: "Dumps",
     own: MARKERS.dumps,
     foreign: [
+      MARKERS.edit,
       MARKERS.action,
       MARKERS.rest,
       MARKERS.commons,
@@ -203,13 +227,21 @@ const SURFACES: readonly {
     // those are not foreign. The surfaces it never touches are.
     namespace: "Reconciliation",
     own: MARKERS.reconciliation,
-    foreign: [MARKERS.rest, MARKERS.commons, MARKERS.sparql, MARKERS.dumps, MARKERS.wikitext],
+    foreign: [
+      MARKERS.edit,
+      MARKERS.rest,
+      MARKERS.commons,
+      MARKERS.sparql,
+      MARKERS.dumps,
+      MARKERS.wikitext,
+    ],
   },
   {
     // Wikitext imports nothing outside `src/wikitext/` (AGENTS.md).
     namespace: "Wikitext",
     own: MARKERS.wikitext,
     foreign: [
+      MARKERS.edit,
       MARKERS.action,
       MARKERS.rest,
       MARKERS.commons,
