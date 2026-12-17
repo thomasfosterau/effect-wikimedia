@@ -57,8 +57,18 @@ assert<Equals<typeof Core.WikimediaClient.layerFetch, Layer.Layer<Core.Wikimedia
 assert<
   Equals<ReturnType<typeof Core.WikimediaClient.layerTest>, Layer.Layer<Core.WikimediaClient>>
 >();
-assert<Equals<Core.WikimediaError, Core.InvalidRequest | Core.RequestFailed | Core.RateLimited>>();
-assert<Equals<Core.WikimediaError["_tag"], "InvalidRequest" | "RequestFailed" | "RateLimited">>();
+assert<
+  Equals<
+    Core.WikimediaError,
+    Core.InvalidRequest | Core.RequestFailed | Core.RateLimited | Core.AuthFailed
+  >
+>();
+assert<
+  Equals<
+    Core.WikimediaError["_tag"],
+    "InvalidRequest" | "RequestFailed" | "RateLimited" | "AuthFailed"
+  >
+>();
 assert<Equals<ReturnType<typeof Core.normaliseWikimediaHost>, Option.Option<string>>>();
 
 // --- Action -----------------------------------------------------------------

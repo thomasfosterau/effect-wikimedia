@@ -5,17 +5,21 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
 import * as Layer from "effect/Layer";
+import * as Match from "effect/Match";
 import * as MutableHashSet from "effect/MutableHashSet";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as MutableRef from "effect/MutableRef";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as SynchronizedRef from "effect/SynchronizedRef";
 import { FetchHttpClient, HttpClient, HttpClientRequest, type HttpClientError } from "effect/http";
 import { normaliseWikimediaHost } from "./addressing.ts";
 import {
+  AuthFailed,
   DecodeFailure,
   HttpStatusFailure,
   InvalidRequest,
@@ -60,6 +64,9 @@ import {
  * `*`, never alongside it. A `crossorigin` there (MediaWiki's authenticated
  * CORS mode) suppresses `origin=*` too, since MediaWiki rejects a request
  * carrying both with HTTP 403.
+ *
+ * A request with {@link WikimediaRequest.auth} `"user"` is made as the user
+ * instead; see there.
  */
 export interface WikimediaRequest {
   /** The wiki host, e.g. `"en.wikipedia.org"` — validated by {@link normaliseWikimediaHost}. */
@@ -83,6 +90,26 @@ export interface WikimediaRequest {
    * {@link DEFAULT_MAXLAG_SECONDS}.
    */
   readonly maxlagSeconds?: Option.Option<number>;
+  /**
+   * `"anonymous"` (the default) or `"user"`. A `"user"` request takes its
+   * bearer token from the {@link WikimediaAuth} in context, failing with
+   * {@link AuthFailed} (`"noCredentials"`) when there is none, and sends it
+   * as `Authorization: Bearer`. On the Action API it gets no `origin=*`: it
+   * carries `assert=user` (or `bot`, from {@link WikimediaAuth}) so a lost
+   * session fails instead of acting anonymously, and `crossorigin` when
+   * {@link WikimediaAuth} says so (in a browser, by default). A `401`, or an
+   * Action API `assert…failed`, `notloggedin` or
+   * `mwoauth-invalid-authorization…` error, refreshes the token once and
+   * repeats the request once; a second rejection is {@link AuthFailed}
+   * (`"rejected"`).
+   */
+  readonly auth?: "anonymous" | "user";
+}
+
+/** What an authenticated request adds to its Action API query string. */
+interface AuthParams {
+  readonly assert: "user" | "bot";
+  readonly crossorigin: boolean;
 }
 
 /** The URL of `request` before its query string is added. */
@@ -133,13 +160,18 @@ const readWarnings = (body: Schema.Json): ReadonlyArray<readonly [string, string
  * module, because every request passes through this one function: a future
  * surface that calls `/w/api.php` can't forget it.
  */
-function buildUrl(request: WikimediaRequest): string {
+function buildUrl(request: WikimediaRequest, auth: Option.Option<AuthParams>): string {
   const url = requestUrl(request);
   const search = new URLSearchParams(request.params ?? {});
   const maxlag = request.maxlagSeconds ?? Option.some(DEFAULT_MAXLAG_SECONDS);
   if (Option.isSome(maxlag)) search.set("maxlag", String(maxlag.value));
-  if (url.pathname === ACTION_API_PATH && !search.has("origin") && !search.has("crossorigin")) {
-    search.set("origin", "*");
+  if (url.pathname === ACTION_API_PATH) {
+    if (Option.isSome(auth)) {
+      if (!search.has("assert")) search.set("assert", auth.value.assert);
+      if (auth.value.crossorigin && !search.has("crossorigin")) search.set("crossorigin", "");
+    } else if (!search.has("origin") && !search.has("crossorigin")) {
+      search.set("origin", "*");
+    }
   }
   url.search = search.toString();
   return url.toString();
@@ -161,13 +193,235 @@ function retryAfterSeconds(retryAfterHeader?: string): number {
  * couldn't be parsed is a {@link DecodeFailure}, anything else a
  * {@link TransportFailure}.
  */
-const fromHttpClientError = (error: HttpClientError.HttpClientError): RequestFailed =>
-  new RequestFailed({
+const fromHttpClientError = (
+  error: HttpClientError.HttpClientError,
+  sensitive = false,
+): RequestFailed => {
+  // The error holds the request, headers and body included: for a request
+  // carrying a token or a form, keep only its message (method, URL, reason).
+  const cause = sensitive ? error.message : error;
+  return new RequestFailed({
     reason:
       P.isTagged(error.reason, "DecodeError") || P.isTagged(error.reason, "EmptyBodyError")
-        ? new DecodeFailure({ cause: error })
-        : new TransportFailure({ cause: error }),
+        ? new DecodeFailure({ cause })
+        : new TransportFailure({ cause }),
   });
+};
+
+/** Action API error codes that mean the wiki did not accept the request's credentials. */
+const isAuthErrorCode = (code: string): boolean =>
+  code === "notloggedin" ||
+  (code.startsWith("assert") && code.endsWith("failed")) ||
+  code.startsWith("mwoauth-invalid-authorization");
+
+/** Whether `error` is the wiki refusing a request's token, which a refresh may fix. */
+const isRejected = (error: WikimediaError): boolean =>
+  P.isTagged(error, "AuthFailed") && error.reason === "rejected";
+
+/** How authenticated Action API requests identify themselves and reach the wiki. */
+export interface AuthOptions {
+  /**
+   * The `assert` every authenticated Action API request carries, so a lost
+   * session fails with {@link AuthFailed} instead of acting anonymously:
+   * `"user"` (the default) or `"bot"`, for an account with the bot right.
+   */
+  readonly assert?: "user" | "bot";
+  /**
+   * Whether to send MediaWiki's authenticated CORS parameter `crossorigin`,
+   * for a browser page on another origin. Defaults to `true` where a
+   * `document` exists and `false` elsewhere.
+   */
+  readonly crossorigin?: boolean;
+}
+
+/**
+ * Where {@link WikimediaClient} gets the bearer token for a request whose
+ * {@link WikimediaRequest.auth} is `"user"`. Anonymous requests never read it.
+ */
+export class WikimediaAuth extends Context.Service<
+  WikimediaAuth,
+  {
+    /** The current access token, refreshed first when it has expired and can be refreshed. */
+    readonly accessToken: Effect.Effect<Redacted.Redacted, AuthFailed>;
+    /**
+     * Gets a new access token after the wiki rejected the current one. Fails
+     * with {@link AuthFailed} (`"refreshFailed"`) when it cannot.
+     */
+    readonly refresh: Effect.Effect<Redacted.Redacted, AuthFailed>;
+    /** The `assert` value for authenticated Action API requests. */
+    readonly assert: "user" | "bot";
+    /** Whether authenticated Action API requests send `crossorigin`. */
+    readonly crossorigin: boolean;
+  }
+>()("effect-wikimedia/WikimediaAuth") {
+  /**
+   * A fixed access token, such as an owner-only OAuth 2 consumer's. A token
+   * the wiki rejects is not refreshed: the request fails with
+   * {@link AuthFailed} (`"rejected"`).
+   */
+  static layerStatic(token: Redacted.Redacted, options?: AuthOptions): Layer.Layer<WikimediaAuth> {
+    return Layer.succeed(WikimediaAuth)({
+      accessToken: Effect.succeed(token),
+      refresh: Effect.fail(
+        new AuthFailed({
+          reason: "rejected",
+          detail: "the wiki rejected the token, and no refresh token is configured",
+        }),
+      ),
+      ...resolveOptions(options),
+    });
+  }
+
+  /**
+   * Access tokens from a MediaWiki OAuth 2 provider
+   * (`rest.php/oauth2/access_token`), got with a refresh token and kept until
+   * a minute before they expire. A refresh token the provider rotates is
+   * replaced by the new one. The token endpoint is called through the
+   * {@link WikimediaClient} in context, so it gets the same User-Agent,
+   * host validation and rate-limit handling as every other request.
+   */
+  static layerOAuth2(options: OAuth2Options): Layer.Layer<WikimediaAuth, never, WikimediaClient> {
+    return Layer.effect(WikimediaAuth)(makeOAuth2(options));
+  }
+}
+
+/** Options for {@link WikimediaAuth.layerOAuth2}. */
+export interface OAuth2Options extends AuthOptions {
+  /** The wiki that issued the token, e.g. `"meta.wikimedia.org"`. */
+  readonly host: string;
+  /** The OAuth 2 consumer's client id. */
+  readonly clientId: string;
+  /** The consumer's secret; leave it out for a non-confidential client. */
+  readonly clientSecret?: Redacted.Redacted;
+  /** The refresh token the authorization flow gave the application. */
+  readonly refreshToken: Redacted.Redacted;
+}
+
+/** The OAuth 2 token endpoint's answer to a `refresh_token` grant. */
+const TokenResponse = Schema.Struct({
+  access_token: Schema.String,
+  expires_in: Schema.optional(Schema.Finite),
+  refresh_token: Schema.optional(Schema.String),
+});
+
+/** Seconds before its expiry that a cached token is treated as expired. */
+const EXPIRY_MARGIN_SECONDS = 60;
+
+/** A cached access token and the clock time (ms) it stops being used, if it expires. */
+interface CachedToken {
+  readonly token: Redacted.Redacted;
+  readonly expiresAt: Option.Option<number>;
+}
+
+const resolveOptions = (options?: AuthOptions) => ({
+  assert: options?.assert ?? "user",
+  crossorigin: options?.crossorigin ?? P.hasProperty(globalThis, "document"),
+});
+
+/**
+ * A token-free account of a failed token request: its tag, and the status or
+ * API error code where there is one. A decode failure's own message could
+ * quote the response, token included, so it is never used.
+ */
+const safeDetail = (error: WikimediaError): string =>
+  Match.valueTags(error, {
+    RequestFailed: ({ reason }) =>
+      Match.valueTags(reason, {
+        HttpStatusFailure: ({ status }) => `token endpoint returned HTTP ${status}`,
+        ApiErrorFailure: ({ code }) => `token endpoint error ${code}`,
+        TransportFailure: () => "token endpoint unreachable",
+        DecodeFailure: () => "token endpoint answered in an unexpected shape",
+        TimeoutFailure: () => "token endpoint timed out",
+      }),
+    RateLimited: () => "token endpoint rate-limited the request",
+    InvalidRequest: ({ kind }) => `token endpoint request invalid (${kind})`,
+    AuthFailed: ({ detail }) => detail,
+  });
+
+const makeOAuth2 = (
+  options: OAuth2Options,
+): Effect.Effect<WikimediaAuth["Service"], never, WikimediaClient> =>
+  Effect.gen(function* () {
+    const client = yield* WikimediaClient;
+    const refreshToken = yield* SynchronizedRef.make(options.refreshToken);
+    const cache = yield* SynchronizedRef.make(Option.none<CachedToken>());
+
+    const fetchToken: Effect.Effect<CachedToken, AuthFailed> = SynchronizedRef.modifyEffect(
+      refreshToken,
+      (current) =>
+        Effect.gen(function* () {
+          const response = yield* client
+            .postForm(
+              {
+                host: options.host,
+                path: "/w/rest.php/oauth2/access_token",
+                maxlagSeconds: Option.none(),
+              },
+              {
+                grant_type: "refresh_token",
+                refresh_token: Redacted.value(current),
+                client_id: options.clientId,
+                ...(options.clientSecret !== undefined && {
+                  client_secret: Redacted.value(options.clientSecret),
+                }),
+              },
+              TokenResponse,
+            )
+            .pipe(
+              Effect.mapError(
+                (error) => new AuthFailed({ reason: "refreshFailed", detail: safeDetail(error) }),
+              ),
+            );
+          const now = yield* Clock.currentTimeMillis;
+          const cached: CachedToken = {
+            token: Redacted.make(response.access_token),
+            expiresAt: Option.map(
+              Option.fromUndefinedOr(response.expires_in),
+              (seconds) => now + (seconds - EXPIRY_MARGIN_SECONDS) * 1000,
+            ),
+          };
+          const next = Option.match(Option.fromUndefinedOr(response.refresh_token), {
+            onNone: () => current,
+            onSome: (rotated) => Redacted.make(rotated),
+          });
+          return [cached, next] as const;
+        }),
+    );
+
+    const accessToken = SynchronizedRef.modifyEffect(cache, (cached) =>
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        const fresh = Option.filter(cached, ({ expiresAt }) =>
+          Option.match(expiresAt, { onNone: () => true, onSome: (at) => now < at }),
+        );
+        const usable = Option.isSome(fresh) ? fresh.value : yield* fetchToken;
+        return [usable.token, Option.some(usable)] as const;
+      }),
+    );
+
+    const refresh = SynchronizedRef.modifyEffect(cache, () =>
+      Effect.map(fetchToken, (renewed) => [renewed.token, Option.some(renewed)] as const),
+    );
+
+    return WikimediaAuth.of({ accessToken, refresh, ...resolveOptions(options) });
+  });
+
+/**
+ * The {@link WikimediaAuth} in context, or {@link AuthFailed} (`"noCredentials"`).
+ */
+const requireAuth: Effect.Effect<WikimediaAuth["Service"], AuthFailed> = Effect.flatMap(
+  Effect.serviceOption(WikimediaAuth),
+  (auth) =>
+    Effect.fromOption(auth).pipe(
+      Effect.mapError(
+        () =>
+          new AuthFailed({
+            reason: "noCredentials",
+            detail: "an authenticated request needs a WikimediaAuth in context",
+          }),
+      ),
+    ),
+);
 
 /**
  * Normalises `request.host`, failing with {@link InvalidRequest} for a host
@@ -250,6 +504,13 @@ const send = <A, R>(
     );
   });
 
+/** How one request is sent: its credentials, its form body, and whether its errors must drop the request. */
+interface Call {
+  readonly auth: Option.Option<WikimediaAuth["Service"]>;
+  readonly form: Option.Option<Readonly<Record<string, string>>>;
+  readonly sensitive: boolean;
+}
+
 /**
  * Builds the {@link WikimediaClient} service over an `HttpClient`, sending
  * the {@link UserAgent} in context at build time as both `User-Agent` and
@@ -287,15 +548,26 @@ const makeWikimediaClient = Effect.fnUntraced(function* () {
    * {@link RequestFailed}. Shared by `getJson` and `getText` so the
    * status-classification logic exists once.
    */
-  const respond = Effect.fnUntraced(function* (validRequest: WikimediaRequest) {
+  const respond = Effect.fnUntraced(function* (validRequest: WikimediaRequest, call: Call) {
     yield* Effect.annotateCurrentSpan({
       "wikimedia.host": validRequest.host,
       "wikimedia.path": validRequest.path,
     });
+    const url = buildUrl(validRequest, call.auth);
+    const base = Option.match(call.form, {
+      onNone: () => HttpClientRequest.get(url),
+      onSome: (form) => HttpClientRequest.post(url).pipe(HttpClientRequest.bodyUrlParams(form)),
+    });
+    const request = Option.isSome(call.auth)
+      ? HttpClientRequest.bearerToken(base, yield* call.auth.value.accessToken)
+      : base;
     const response = yield* client
-      .get(buildUrl(validRequest))
-      .pipe(Effect.mapError(fromHttpClientError));
+      .execute(request)
+      .pipe(Effect.mapError((error) => fromHttpClientError(error, call.sensitive)));
     yield* Effect.annotateCurrentSpan("http.response.status_code", response.status);
+    if (response.status === 401 && Option.isSome(call.auth)) {
+      return yield* new AuthFailed({ reason: "rejected", detail: "wikimedia returned HTTP 401" });
+    }
     if (response.status === 429 || response.status === 503) {
       return yield* new RateLimited({
         retryAfterSeconds: retryAfterSeconds(response.headers["retry-after"]),
@@ -353,14 +625,23 @@ const makeWikimediaClient = Effect.fnUntraced(function* () {
   const getJsonOnce = Effect.fnUntraced(function* <S extends Schema.Top>(
     request: WikimediaRequest,
     schema: S,
+    call: Call,
   ): Effect.fn.Return<S["Type"], WikimediaError, S["DecodingServices"]> {
-    const response = yield* respond(request);
-    const body = yield* response.json.pipe(Effect.mapError(fromHttpClientError));
+    const response = yield* respond(request, call);
+    const body = yield* response.json.pipe(
+      Effect.mapError((error) => fromHttpClientError(error, call.sensitive)),
+    );
     if (isActionApi(request)) {
       yield* reportWarnings(request, body);
       const apiError = detectApiError(body);
       if (Option.isSome(apiError)) {
         yield* Effect.annotateCurrentSpan("wikimedia.error.code", apiError.value.code);
+        if (Option.isSome(call.auth) && isAuthErrorCode(apiError.value.code)) {
+          return yield* new AuthFailed({
+            reason: "rejected",
+            detail: `wikimedia API error ${apiError.value.code}`,
+          });
+        }
         return yield* HashSet.has(RATE_LIMIT_CODES, apiError.value.code)
           ? new RateLimited({
               retryAfterSeconds: retryAfterSeconds(response.headers["retry-after"]),
@@ -375,33 +656,64 @@ const makeWikimediaClient = Effect.fnUntraced(function* () {
     );
   });
 
+  /**
+   * Validates `request`, reads its credentials, and sends `attempt` through
+   * {@link send}; an authenticated request the wiki rejects is sent once more
+   * after a token refresh.
+   */
+  const execute = <A, R>(
+    request: WikimediaRequest,
+    form: Option.Option<Record<string, string>>,
+    attempt: (valid: WikimediaRequest, call: Call) => Effect.Effect<A, WikimediaError, R>,
+    retry?: RetryOptions,
+  ): Effect.Effect<A, WikimediaError, R> =>
+    Effect.gen(function* () {
+      const valid = yield* validated(request);
+      const auth = request.auth === "user" ? Option.some(yield* requireAuth) : Option.none();
+      const call: Call = { auth, form, sensitive: Option.isSome(auth) || Option.isSome(form) };
+      const once = send(attempt(valid, call), hostGate(valid.host), retry);
+      return yield* Option.match(auth, {
+        onNone: () => once,
+        onSome: (service) =>
+          once.pipe(Effect.catchIf(isRejected, () => Effect.andThen(service.refresh, once))),
+      });
+    });
+
   const getJson = <S extends Schema.Top>(
     request: WikimediaRequest,
     schema: S,
     retry?: RetryOptions,
   ): Effect.Effect<S["Type"], WikimediaError, S["DecodingServices"]> =>
-    Effect.flatMap(validated(request), (valid) =>
-      send(getJsonOnce(valid, schema), hostGate(valid.host), retry),
-    );
+    execute(request, Option.none(), (valid, call) => getJsonOnce(valid, schema, call), retry);
+
+  const postForm = <S extends Schema.Top>(
+    request: WikimediaRequest,
+    body: Readonly<Record<string, string>>,
+    schema: S,
+    retry?: RetryOptions,
+  ): Effect.Effect<S["Type"], WikimediaError, S["DecodingServices"]> =>
+    execute(request, Option.some(body), (valid, call) => getJsonOnce(valid, schema, call), retry);
 
   const getText = (
     request: WikimediaRequest,
     retry?: RetryOptions,
   ): Effect.Effect<string, WikimediaError> =>
-    Effect.flatMap(validated(request), (valid) =>
-      send(
-        respond(valid).pipe(
+    execute(
+      request,
+      Option.none(),
+      (valid, call) =>
+        respond(valid, call).pipe(
           Effect.flatMap((response) => response.text),
           Effect.mapError((error) =>
-            P.isTagged(error, "HttpClientError") ? fromHttpClientError(error) : error,
+            P.isTagged(error, "HttpClientError")
+              ? fromHttpClientError(error, call.sensitive)
+              : error,
           ),
         ),
-        hostGate(valid.host),
-        retry,
-      ),
+      retry,
     );
 
-  return { getJson, getText } as const;
+  return { getJson, getText, postForm } as const;
 });
 
 /**
@@ -544,6 +856,25 @@ export class WikimediaClient extends Context.Service<
       request: WikimediaRequest,
       retry?: RetryOptions,
     ) => Effect.Effect<string, WikimediaError>;
+    /**
+     * Sends a POST for `request` with `body` as an
+     * `application/x-www-form-urlencoded` form, and decodes the JSON answer
+     * as `getJson` does, failing the same ways. The
+     * query string is built as for a GET (`maxlag`, `origin=*` or the
+     * {@link WikimediaRequest.auth} parameters), so form fields stay out of
+     * the URL. Retries follow `retry` (default {@link RetryPolicy}), which
+     * repeats a request only on a {@link RateLimited} answer: a `maxlag` or
+     * `ratelimited` error, a `429` or a `503`, which MediaWiki sends without
+     * performing the request. A transport failure or timeout is never
+     * retried, since a write may have happened. A failure never carries the
+     * request, so neither the form nor a token reaches an error.
+     */
+    readonly postForm: <S extends Schema.Top>(
+      request: WikimediaRequest,
+      body: Readonly<Record<string, string>>,
+      schema: S,
+      retry?: RetryOptions,
+    ) => Effect.Effect<S["Type"], WikimediaError, S["DecodingServices"]>;
   }
 >()("effect-wikimedia/Client") {
   /**

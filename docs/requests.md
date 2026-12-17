@@ -63,6 +63,33 @@ const client = Core.wikimediaLayer.pipe(
 Every Action API (`/w/api.php`) request carries `origin=*`, so a page on another origin can read the response: without an `origin` parameter MediaWiki sends no CORS headers on the Action API. `origin=*` is MediaWiki's anonymous mode, so `Action`, `Commons`, `Wikidata` and `Reconciliation` make anonymous requests. MediaWiki answers as a logged-out user whatever credentials arrive, which is all these read-only surfaces need, and their limits are already the anonymous ones. Two setups lose their credentials:
 
 - an on-wiki gadget or user script on the same origin that relies on the user's session cookies;
-- a caller that adds an `Authorization` header (an OAuth token, say) through `HttpClient.mapRequest`.
+- a caller that adds an `Authorization` header (an OAuth token, say) through `HttpClient.mapRequest`. Use an [authenticated request](#authenticated-requests) instead.
 
 `Rest` and `Sparql` requests don't carry the parameter, because the REST API and WDQS already send CORS headers without it. A request you build yourself for `Core.WikimediaClient` keeps any `origin` you put in its `params`, sent instead of `*`. If its `params` carry `crossorigin`, it gets no `origin=*`. `crossorigin` is MediaWiki's authenticated-CORS mode, which needs an `Authorization` header; without one, MediaWiki rejects the request. MediaWiki also returns a 403 for a request that carries both `origin` and `crossorigin`, so don't put both in `params`.
+
+## Authenticated requests
+
+A request with `auth: "user"` is made as a user, with an OAuth 2 access token from the `Core.WikimediaAuth` service in context. Without one it fails with `Core.AuthFailed` (`"noCredentials"`) and sends nothing. Anonymous requests never read the service, so providing it changes nothing for `Action`, `Commons`, `Wikidata` or `Reconciliation`.
+
+```ts
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
+import { Core } from "@thomasfosterau/effect-wikimedia";
+
+// A fixed token, such as an owner-only consumer's.
+const auth = Core.WikimediaAuth.layerStatic(Redacted.make(process.env.WIKI_TOKEN ?? ""));
+
+// Or tokens from a refresh token, renewed a minute before they expire.
+const oauth2 = Core.WikimediaAuth.layerOAuth2({
+  host: "meta.wikimedia.org",
+  clientId: "…",
+  clientSecret: Redacted.make("…"),
+  refreshToken: Redacted.make("…"),
+}).pipe(Layer.provideMerge(Core.WikimediaClient.layerFetch));
+```
+
+An authenticated request sends `Authorization: Bearer <token>`. On the Action API it gets no `origin=*`; it carries `assert=user` (or `assert=bot`, with `{ assert: "bot" }`), so a session the wiki no longer recognises fails instead of acting as an anonymous user, and in a browser it carries `crossorigin`, MediaWiki's authenticated CORS mode (set `{ crossorigin }` to choose). If the wiki refuses the token (a `401`, or an Action API `assert…failed`, `notloggedin` or `mwoauth-invalid-authorization…` error), the client refreshes it once and repeats the request once. A second refusal, or a static token's first, is `Core.AuthFailed` (`"rejected"`); a refresh that fails is `"refreshFailed"`.
+
+The library takes tokens; it doesn't run the authorization flow. The redirect to `rest.php/oauth2/authorize`, the code exchange and storing tokens stay with the application. Tokens are `Redacted`, and no error carries one: a failed authenticated or form request keeps only its error's message, never the request with its headers and body.
+
+`Core.WikimediaClient.postForm` sends a POST with an `application/x-www-form-urlencoded` body and decodes the JSON answer like `getJson`. Its query string is built as a GET's would be, so form fields stay out of URLs and logs. It is retried only on a rate-limit answer (`maxlag`, `ratelimited`, `429`, `503`), which MediaWiki sends without performing the request; a transport failure or timeout is never retried, because a write may have happened.
