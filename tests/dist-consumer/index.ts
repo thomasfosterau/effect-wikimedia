@@ -120,6 +120,12 @@ assert<
 // --- Sparql -----------------------------------------------------------------
 
 assert<Equals<Sparql.SparqlTerm["_tag"], "uri" | "literal" | "bnode" | "unknown">>();
+assert<
+  Equals<
+    Effect.Success<ReturnType<typeof Sparql.queryAs<typeof Sparql.LangString>>>,
+    ReadonlyArray<{ readonly value: string; readonly language: string }>
+  >
+>();
 assert<Equals<Sparql.SparqlResults["boolean"], Option.Option<boolean>>>();
 assert<
   Equals<
