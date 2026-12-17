@@ -59,7 +59,7 @@ export type WbGetEntitiesResponse = typeof WbGetEntitiesResponse.Type;
 const NO_FIELDS: Schema.JsonObject = {};
 
 /** Whether a JSON value is an object (not an array or `null`). */
-const isJsonObject = (value?: Schema.Json): value is Schema.JsonObject =>
+export const isJsonObject = (value?: Schema.Json): value is Schema.JsonObject =>
   P.isObject(value) && !Array.isArray(value);
 
 /** A JSON value's fields: none unless it is an object. */

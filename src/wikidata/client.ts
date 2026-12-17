@@ -1,6 +1,7 @@
 import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
@@ -21,8 +22,39 @@ import {
   stringOf,
   WbGetEntitiesResponse,
 } from "./decode.ts";
+import { getEntityRest, unsupported } from "./rest.ts";
 import { type EntityId, LexemeId, parseEntityId, parseLexemeId } from "./ids.ts";
 import { MAX_IDS_PER_REQUEST, sanitiseText, type WikidataItem } from "./model.ts";
+
+/**
+ * Which API the `Wikidata` reads go through: `"action"` (the Action API,
+ * `/w/api.php`, the default) or `"rest"` (the Wikibase REST API,
+ * `/w/rest.php/wikibase/v1`). Both decode into the same model. Set it with
+ * {@link layerAction} or {@link layerRest}.
+ *
+ * The REST backend serves {@link getEntity} for items and properties. It
+ * fails every other read (a lexeme, {@link getEntities}, {@link getLexemes},
+ * {@link searchEntities}) with {@link Core.RequestFailed}
+ * ({@link Core.UnsupportedFailure}) before sending anything, rather than
+ * falling back to the Action API.
+ */
+export const Backend: Context.Reference<"action" | "rest"> = Context.Reference<"action" | "rest">(
+  "effect-wikimedia/Wikidata/Backend",
+  { defaultValue: () => "action" },
+);
+
+/** Reads `Wikidata` through the Action API (the default); see {@link Backend}. */
+export const layerAction: Layer.Layer<never> = Layer.succeed(Backend, "action");
+
+/** Reads `Wikidata` through the Wikibase REST API; see {@link Backend}. */
+export const layerRest: Layer.Layer<never> = Layer.succeed(Backend, "rest");
+
+/** Fails with {@link Core.UnsupportedFailure} when the REST backend is in use. */
+const requireAction = (operation: string): Effect.Effect<void, WikimediaError> =>
+  Effect.gen(function* () {
+    const backend = yield* Backend;
+    return yield* backend === "rest" ? Effect.fail(unsupported(operation)) : Effect.void;
+  });
 
 /** Options for {@link getEntities}. */
 export interface GetEntitiesOptions {
@@ -144,6 +176,7 @@ export const getEntities = Effect.fn("Wikidata.getEntities")(function* (
   retry?: RetryOptions,
 ) {
   const validated = yield* Effect.forEach(ids, requireEntityId, { concurrency: 1 });
+  yield* requireAction("getEntities");
   const client = yield* WikimediaClient;
   const { props, languages } = facetParams(options);
   const records = yield* Effect.forEach(
@@ -177,6 +210,7 @@ export const getLexemes = Effect.fn("Wikidata.getLexemes")(function* (
   retry?: RetryOptions,
 ) {
   const validated = yield* Effect.forEach(ids, requireLexemeId, { concurrency: 1 });
+  yield* requireAction("getLexemes");
   const client = yield* WikimediaClient;
   const records = yield* Effect.forEach(
     Arr.chunksOf(Arr.dedupe(validated), MAX_IDS_PER_REQUEST),
@@ -259,6 +293,7 @@ export const getEntity = Effect.fn("Wikidata.getEntity")(function* (
   retry?: RetryOptions,
 ) {
   const validated = yield* requireEntityId(id);
+  if ((yield* Backend) === "rest") return yield* getEntityRest(host, validated, retry);
   return yield* Effect.request(
     new GetEntity({
       host,
@@ -391,6 +426,7 @@ export const searchEntities = Effect.fn("Wikidata.searchEntities")(function* (
     return yield* new InvalidRequest({ kind: "type", value: type });
   }
   const limit = Math.min(Math.max(options?.limit ?? 10, 1), MAX_SEARCH_RESULTS);
+  yield* requireAction("searchEntities");
   const client = yield* WikimediaClient;
   const response = yield* client.getJson(
     {
