@@ -47,6 +47,8 @@
     "Core.DecodeFailure.__type.brand",
     "Core.TimeoutFailure.brand",
     "Core.TimeoutFailure.__type.brand",
+    "Core.ApiErrorFailure.brand",
+    "Core.ApiErrorFailure.__type.brand",
     "Reconciliation.InvalidQuery.brand",
     "Reconciliation.InvalidQuery.__type.brand",
     "Reconciliation.LookupFailed.brand",

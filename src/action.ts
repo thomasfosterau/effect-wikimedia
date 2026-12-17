@@ -51,6 +51,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import {
+  absentOnApiError,
   InvalidRequest,
   lenientArray,
   lenientField,
@@ -67,6 +68,12 @@ import {
 /** A timestamp string as the API sent it, cut to 40 characters; `None` unless it is a string. */
 const timestampOf = (value?: string): Option.Option<string> =>
   Option.map(Option.fromUndefinedOr(value), (timestamp) => timestamp.slice(0, 40));
+
+/**
+ * The Action API error codes that mean the title names no page: it doesn't
+ * exist (`missingtitle`) or MediaWiki rejects it (`invalidtitle`).
+ */
+const MISSING_PAGE_CODES = ["missingtitle", "invalidtitle"] as const;
 
 /** Builds the fixed-path `/w/api.php` request for a given `action` and its params. */
 function actionRequest(
@@ -376,10 +383,11 @@ export function normalisePageMetadata(
  * under `query.interwiki` with no page entry.
  * Fails with {@link InvalidRequest}, before any request is sent, for an
  * invalid host or a title {@link Core.requireTitle} rejects;
- * {@link Core.RateLimited} for a `429` / `503` or a `maxlag` error once
- * `retry` (default {@link Core.RetryPolicy}) is exhausted; and
- * {@link Core.RequestFailed} for any other non-2xx status, a transport error
- * or a response that does not decode.
+ * {@link Core.RateLimited} for a `429` / `503` or a `maxlag` / `ratelimited`
+ * error once `retry` (default {@link Core.RetryPolicy}) is exhausted; and
+ * {@link Core.RequestFailed} for any other non-2xx status, a transport error,
+ * an API error code other than `missingtitle` / `invalidtitle`
+ * ({@link Core.ApiErrorFailure}) or a response that does not decode.
  */
 export const getPageMetadata = Effect.fn("Action.getPageMetadata")(function* (
   host: string,
@@ -388,12 +396,14 @@ export const getPageMetadata = Effect.fn("Action.getPageMetadata")(function* (
 ) {
   const validTitle = yield* requireTitle(title);
   const client = yield* WikimediaClient;
-  const response = yield* client.getJson(
-    actionRequest(host, "query", { titles: validTitle, prop: "info", inprop: "url" }),
-    PageMetadataResponse,
-    retry,
-  );
-  return normalisePageMetadata(response, validTitle);
+  const response = yield* client
+    .getJson(
+      actionRequest(host, "query", { titles: validTitle, prop: "info", inprop: "url" }),
+      PageMetadataResponse,
+      retry,
+    )
+    .pipe(absentOnApiError(MISSING_PAGE_CODES));
+  return Option.flatMap(response, (found) => normalisePageMetadata(found, validTitle));
 });
 
 // ── Article item and lead (action=query, redirects followed) ────────────
@@ -1169,9 +1179,15 @@ export function normaliseParse(response: ParseResponse, title: string): Option.O
 /**
  * Parses a page via `action=parse` (`prop=tocdata|links|categories|templates`),
  * returning its section outline, outgoing links, categories, and transcluded
- * templates. Succeeds with `None` when the
- * page does not exist upstream (the endpoint answers an `error` body with
- * no `parse` key, which decodes cleanly under the lenient schema).
+ * templates. Succeeds with `None` when the page does not exist upstream or
+ * MediaWiki rejects the title (the endpoint answers a `missingtitle` or
+ * `invalidtitle` error). Fails with {@link InvalidRequest}, before any
+ * request is sent, for an invalid host or title; {@link Core.RateLimited}
+ * for a `429` / `503` or a `maxlag` / `ratelimited` error once `retry`
+ * (default {@link Core.RetryPolicy}) is exhausted; and
+ * {@link Core.RequestFailed} for any other non-2xx status, a transport
+ * error, any other API error code ({@link Core.ApiErrorFailure}) or a
+ * response that does not decode.
  */
 export const parsePage = Effect.fn("Action.parsePage")(function* (
   host: string,
@@ -1180,12 +1196,17 @@ export const parsePage = Effect.fn("Action.parsePage")(function* (
 ) {
   const validTitle = yield* requireTitle(title);
   const client = yield* WikimediaClient;
-  const response = yield* client.getJson(
-    actionRequest(host, "parse", { page: validTitle, prop: "tocdata|links|categories|templates" }),
-    ParseResponse,
-    retry,
-  );
-  return normaliseParse(response, validTitle);
+  const response = yield* client
+    .getJson(
+      actionRequest(host, "parse", {
+        page: validTitle,
+        prop: "tocdata|links|categories|templates",
+      }),
+      ParseResponse,
+      retry,
+    )
+    .pipe(absentOnApiError(MISSING_PAGE_CODES));
+  return Option.flatMap(response, (found) => normaliseParse(found, validTitle));
 });
 
 // ── Hidden link prefixes (action=query&meta=siteinfo) ────────────────────
@@ -1306,10 +1327,11 @@ export function normaliseHiddenLinkPrefixes(response: SiteinfoResponse): readonl
  * A wiki's set changes rarely, so fetch it once per wiki and reuse it, or
  * use {@link SiteTextConfigCache}, which does that for you.
  * Fails with {@link InvalidRequest}, before any request is sent, for an
- * invalid host; {@link Core.RateLimited} for a `429` / `503` or a `maxlag`
- * error once `retry` (default {@link Core.RetryPolicy}) is
+ * invalid host; {@link Core.RateLimited} for a `429` / `503` or a `maxlag` /
+ * `ratelimited` error once `retry` (default {@link Core.RetryPolicy}) is
  * exhausted; and {@link Core.RequestFailed} for any other non-2xx status, a
- * transport error or a response that does not decode.
+ * transport error, any other API error code ({@link Core.ApiErrorFailure})
+ * or a response that does not decode.
  */
 export const getHiddenLinkPrefixes = Effect.fn("Action.getHiddenLinkPrefixes")(function* (
   host: string,
@@ -1405,10 +1427,11 @@ export function normaliseRedirectAliases(response: MagicWordsResponse): readonly
  * differently cased spelling is accepted too. A wiki's set changes rarely,
  * so fetch it once per wiki and reuse it, or use {@link SiteTextConfigCache}.
  * Fails with {@link InvalidRequest}, before any request is sent, for an
- * invalid host; {@link Core.RateLimited} for a `429` / `503` or a `maxlag`
- * error once `retry` (default {@link Core.RetryPolicy}) is
+ * invalid host; {@link Core.RateLimited} for a `429` / `503` or a `maxlag` /
+ * `ratelimited` error once `retry` (default {@link Core.RetryPolicy}) is
  * exhausted; and {@link Core.RequestFailed} for any other non-2xx status, a
- * transport error or a response that does not decode.
+ * transport error, any other API error code ({@link Core.ApiErrorFailure})
+ * or a response that does not decode.
  */
 export const getRedirectAliases = Effect.fn("Action.getRedirectAliases")(function* (
   host: string,
