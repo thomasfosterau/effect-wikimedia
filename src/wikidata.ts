@@ -45,7 +45,13 @@ import * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { InvalidRequest, type RetryOptions, WikimediaClient, type WikimediaError } from "./core.ts";
+import {
+  absentOnApiError,
+  InvalidRequest,
+  type RetryOptions,
+  WikimediaClient,
+  type WikimediaError,
+} from "./core.ts";
 
 // ── Branded entity ids (Q / P / L) ───────────────────────────────────────
 
@@ -992,14 +998,60 @@ const wbGetEntitiesRequest = (
 });
 
 /**
+ * The typed entities `wbgetentities` returns for `ids` (at most
+ * {@link MAX_IDS_PER_REQUEST}, already validated), keyed by id. Wikibase
+ * reports an id it can't resolve (a `no-such-entity` error) by failing the
+ * whole request, so a request of several ids that fails that way is sent
+ * again one id at a time, and a lone id that does is absent. Every other API
+ * error code fails.
+ */
+const fetchEntities = (
+  client: WikimediaClient["Service"],
+  host: string,
+  ids: readonly string[],
+  props: string,
+  languages: string,
+  retry?: RetryOptions,
+): Effect.Effect<Record<string, WikidataItem>, WikimediaError> =>
+  client
+    .getJson(wbGetEntitiesRequest(host, ids, props, languages), WbGetEntitiesResponse, retry)
+    .pipe(
+      absentOnApiError(["no-such-entity"]),
+      Effect.flatMap(
+        Option.match({
+          onSome: (response) => Effect.succeed(normaliseEntities(response)),
+          onNone: () =>
+            ids.length === 1
+              ? Effect.succeed(R.empty<string, WikidataItem>())
+              : Effect.map(
+                  Effect.forEach(
+                    ids,
+                    (id) => fetchEntities(client, host, [id], props, languages, retry),
+                    { concurrency: 1 },
+                  ),
+                  (records) =>
+                    Arr.reduce(records, R.empty<string, WikidataItem>(), (merged, record) =>
+                      Object.assign(merged, record),
+                    ),
+                ),
+        }),
+      ),
+    );
+
+/**
  * Fetches typed Wikidata entities by id via `wbgetentities`, transparently
  * chunking the request at {@link MAX_IDS_PER_REQUEST} ids per call and
  * merging the chunks into one `id → item` record. Ids are validated
  * (`Q`/`P`/`L`) before any request — a malformed id fails
  * {@link InvalidRequest} rather than reaching the wire — and re-validated on
  * the way out, so a hostile echoed id can never key the result. `host` is
- * typically `"www.wikidata.org"`. Entities absent upstream are simply not in
- * the returned record.
+ * typically `"www.wikidata.org"`. Entities absent upstream (a `missing`
+ * entry, or a `no-such-entity` error) are simply not in the returned record.
+ * Fails with {@link Core.RateLimited} for a `429` / `503` or a `maxlag` /
+ * `ratelimited` error once `retry` is exhausted, and with
+ * {@link Core.RequestFailed} for any other API error code
+ * ({@link Core.ApiErrorFailure}), non-2xx status, transport error or body
+ * that does not decode.
  */
 export const getEntities = Effect.fn("Wikidata.getEntities")(function* (
   host: string,
@@ -1010,18 +1062,13 @@ export const getEntities = Effect.fn("Wikidata.getEntities")(function* (
   const validated = yield* Effect.forEach(ids, requireEntityId, { concurrency: 1 });
   const client = yield* WikimediaClient;
   const { props, languages } = facetParams(options);
-  const responses = yield* Effect.forEach(
+  const records = yield* Effect.forEach(
     Arr.chunksOf(validated, MAX_IDS_PER_REQUEST),
-    (group) =>
-      client.getJson(
-        wbGetEntitiesRequest(host, group, props, languages),
-        WbGetEntitiesResponse,
-        retry,
-      ),
+    (group) => fetchEntities(client, host, group, props, languages, retry),
     { concurrency: 1 },
   );
-  return Arr.reduce(responses, R.empty<string, WikidataItem>(), (merged, response) =>
-    Object.assign(merged, normaliseEntities(response)),
+  return Arr.reduce(records, R.empty<string, WikidataItem>(), (merged, record) =>
+    Object.assign(merged, record),
   );
 });
 
@@ -1059,32 +1106,27 @@ const entityResolver = RequestResolver.makeGrouped<
       request.retry,
     ] as const,
   resolver: (entries, [client, host, props, languages, retry]) =>
-    client
-      .getJson(
-        wbGetEntitiesRequest(
-          host,
-          Arr.dedupe(Arr.map(entries, (entry) => entry.request.id)),
-          props,
-          languages,
-        ),
-        WbGetEntitiesResponse,
-        Option.getOrUndefined(retry),
-      )
-      .pipe(
-        Effect.map(normaliseEntities),
-        Effect.exit,
-        Effect.flatMap((exit) =>
-          Effect.forEach(
-            entries,
-            (entry) =>
-              Request.complete(
-                entry,
-                Exit.map(exit, (items) => R.get(items, entry.request.id)),
-              ),
-            { concurrency: 1, discard: true },
-          ),
+    fetchEntities(
+      client,
+      host,
+      Arr.dedupe(Arr.map(entries, (entry) => entry.request.id)),
+      props,
+      languages,
+      Option.getOrUndefined(retry),
+    ).pipe(
+      Effect.exit,
+      Effect.flatMap((exit) =>
+        Effect.forEach(
+          entries,
+          (entry) =>
+            Request.complete(
+              entry,
+              Exit.map(exit, (items) => R.get(items, entry.request.id)),
+            ),
+          { concurrency: 1, discard: true },
         ),
       ),
+    ),
 }).pipe(RequestResolver.batchN(MAX_IDS_PER_REQUEST));
 
 /**
@@ -1218,7 +1260,8 @@ const SEARCH_TYPE_PATTERN = /^[a-z-]{1,20}$/;
  * The query is bounded and the language / type parameters are validated
  * against a strict pattern before the request is built (so neither can
  * smuggle an extra query clause); an empty upstream result is an empty
- * list, not an error.
+ * list, not an error, while an API error body fails with
+ * {@link Core.RequestFailed} ({@link Core.ApiErrorFailure}).
  */
 export const searchEntities = Effect.fn("Wikidata.searchEntities")(function* (
   host: string,

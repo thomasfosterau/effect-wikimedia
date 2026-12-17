@@ -46,6 +46,8 @@ import * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
 import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
+import * as Metric from "effect/Metric";
+import * as MutableHashSet from "effect/MutableHashSet";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as MutableRef from "effect/MutableRef";
 import * as Option from "effect/Option";
@@ -53,6 +55,7 @@ import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as SchemaIssue from "effect/SchemaIssue";
 import * as Semaphore from "effect/Semaphore";
 import * as Str from "effect/String";
 import { FetchHttpClient, HttpClient, HttpClientRequest, type HttpClientError } from "effect/http";
@@ -227,12 +230,36 @@ export class TimeoutFailure extends Schema.TaggedError<
   millis: Schema.Finite,
 }) {}
 
+/**
+ * Why a {@link RequestFailed} request failed: the Action API answered with an
+ * `{ "error": { "code": … } }` body (usually with HTTP `200`) whose code is
+ * neither `maxlag` nor `ratelimited`, which are {@link RateLimited}. Examples
+ * are `readapidenied`, `badvalue` (a parameter the API rejects),
+ * `internal_api_error_DBQueryError` (a server-side exception) and Wikibase's
+ * `no-such-entity`. A surface function whose endpoint reports a missing page
+ * or entity this way (`missingtitle` for {@link Action.parsePage}) catches
+ * that code and succeeds with `None` instead; see {@link absentOnApiError}.
+ */
+export class ApiErrorFailure extends Schema.TaggedError<
+  ApiErrorFailure,
+  { readonly brand: unique symbol }
+>()("ApiErrorFailure", {
+  /** The error's machine-readable `code`, as MediaWiki sent it (cut to 200 characters). */
+  code: Schema.String,
+  /**
+   * The error's human-readable `info`, trimmed and cut to
+   * {@link MAX_TEXT_FIELD_LENGTH} characters; `None` when the body had none.
+   */
+  info: Schema.Option(Schema.String),
+}) {}
+
 /** The reasons a {@link RequestFailed} carries, told apart by `_tag`. */
 export const RequestFailedReason = Schema.Union([
   HttpStatusFailure,
   TransportFailure,
   DecodeFailure,
   TimeoutFailure,
+  ApiErrorFailure,
 ]);
 
 /** The type of {@link RequestFailedReason}. */
@@ -240,10 +267,11 @@ export type RequestFailedReason = typeof RequestFailedReason.Type;
 
 /**
  * An upstream failure that retrying won't fix: a non-2xx status, a transport
- * error, a malformed body or a timeout. Not retried. Match on its `reason`
- * with `Effect.catchReason("RequestFailed", "HttpStatusFailure", …)` (or
- * `Effect.catchReasons` / `Effect.unwrapReason`) to tell a 404 from a
- * response whose shape changed.
+ * error, a malformed body, a timeout or an Action API error body. Not
+ * retried. Match on its `reason` with
+ * `Effect.catchReason("RequestFailed", "HttpStatusFailure", …)` (or
+ * `"ApiErrorFailure"`, `Effect.catchReasons` / `Effect.unwrapReason`) to tell
+ * a 404 from a response whose shape changed or an API error code.
  */
 export class RequestFailed extends Schema.TaggedError<
   RequestFailed,
@@ -256,7 +284,8 @@ export class RequestFailed extends Schema.TaggedError<
    * A human-readable account of {@link RequestFailed.reason}, for logs
    * rather than parsing: `wikimedia returned HTTP <status>`,
    * `request failed: …`, `wikimedia response did not match the expected
-   * shape: …` or `request timed out after <n> ms`.
+   * shape: …`, `request timed out after <n> ms` or
+   * `wikimedia API error <code>: <info>`.
    */
   get description(): string {
     return describeReason(this.reason);
@@ -271,12 +300,18 @@ const describeReason: (reason: RequestFailedReason) => string =
       DecodeFailure: ({ cause }) =>
         `wikimedia response did not match the expected shape: ${String(cause)}`,
       TimeoutFailure: ({ millis }) => `request timed out after ${millis} ms`,
+      ApiErrorFailure: ({ code, info }) =>
+        Option.match(info, {
+          onNone: () => `wikimedia API error ${code}`,
+          onSome: (text) => `wikimedia API error ${code}: ${text}`,
+        }),
     }),
   );
 
 /**
  * The server declined the request as lagged (a `maxlag` error body) or
- * rate-limited (HTTP `429` or `503`, with or without `Retry-After`). Carries
+ * rate-limited (HTTP `429` or `503`, with or without `Retry-After`, or an
+ * Action API `ratelimited` error body). Carries
  * the number of seconds to wait before retrying. {@link withMaxlagRetry}
  * handles this automatically; it only escapes to the caller once retries
  * are exhausted, or straight away when the server asks for a longer wait
@@ -288,7 +323,7 @@ export class RateLimited extends Schema.TaggedError<
 >()("RateLimited", {
   /**
    * Seconds to wait before retrying: finite, non-negative, and possibly
-   * fractional. For a `429`, a `503` or a `maxlag` error body alike it is the
+   * fractional. For a `429`, a `503`, a `maxlag` or a `ratelimited` error body alike it is the
    * response's `Retry-After` header value when that is a number of seconds
    * ({@link parseRetryAfterHeader}), and {@link DEFAULT_MAXLAG_SECONDS} when
    * the header is absent or an HTTP date. (MediaWiki answers a `maxlag` error
@@ -490,14 +525,38 @@ export function requireRevisionId(revisionId: number): Effect.Effect<number, Inv
 // ── Lenient response fields ──────────────────────────────────────────────
 
 /**
+ * Counts the response leaves {@link lenient} dropped because they didn't
+ * decode. A rising count means Wikimedia changed a response's shape: watch
+ * it (or the matching `Debug` log line, `wikimedia: lenient field dropped`,
+ * annotated with the decode issue) to notice API drift before results look
+ * wrong.
+ */
+export const lenientDrops = Metric.counter("wikimedia_lenient_drops", {
+  description: "Wikimedia response leaves dropped because they did not decode",
+  incremental: true,
+});
+
+const formatIssue = SchemaIssue.makeFormatterDefault();
+
+/** Records one {@link lenient} drop: a `Debug` log line and a {@link lenientDrops} tick. */
+const recordLenientDrop = (issue: SchemaIssue.Issue) =>
+  Effect.logDebug("wikimedia: lenient field dropped").pipe(
+    Effect.annotateLogs({ issue: formatIssue(issue).slice(0, 500) }),
+    Effect.andThen(Metric.update(lenientDrops, 1)),
+    Effect.as(Option.none()),
+  );
+
+/**
  * `schema`, made lenient: a value that doesn't decode with it is dropped
  * rather than failing the decode. Each surface's response schemas wrap their
  * leaves in {@link lenientField} (and array elements in {@link lenientArray}), so one
  * malformed leaf in a Wikimedia response degrades to absent while the rest
  * of the response still decodes, and the normalisers read typed values.
+ * Every drop is logged at `Debug` level and counted in {@link lenientDrops},
+ * so a shape change upstream is visible rather than silent.
  */
 export const lenient = <S extends Schema.Top>(schema: S) =>
-  schema.pipe(Schema.catchDecoding(() => Effect.succeedNone));
+  schema.pipe(Schema.catchDecoding(recordLenientDrop));
 
 /**
  * An optional struct field of type `schema` that is absent, not a decode
@@ -580,6 +639,67 @@ export function detectMaxlagSignal(body: Schema.Json): Option.Option<number> {
     body.error.code === "maxlag";
   return isMaxlag ? Option.some(DEFAULT_MAXLAG_SECONDS) : Option.none();
 }
+
+/** The Action API's error envelope, in the default (`bc`) error format. */
+const ApiErrorEnvelope = Schema.Struct({
+  error: Schema.Struct({ code: Schema.String, info: Schema.optional(Schema.Unknown) }),
+});
+
+/** The Action API error codes that mean "slow down" and become {@link RateLimited}. */
+const RATE_LIMIT_CODES: HashSet.HashSet<string> = HashSet.make("maxlag", "ratelimited");
+
+/** Upper bound on an error code copied from an untrusted response body. */
+const MAX_ERROR_CODE_LENGTH = 200;
+
+/**
+ * Reads an Action API error envelope (`{ "error": { "code": … } }`) from
+ * `body`: `None` when the body is not one.
+ */
+const detectApiError = (body: Schema.Json): Option.Option<ApiErrorFailure> =>
+  Option.map(Schema.decodeUnknownOption(ApiErrorEnvelope)(body), ({ error }) =>
+    ApiErrorFailure.make({
+      code: error.code.slice(0, MAX_ERROR_CODE_LENGTH),
+      info: P.isString(error.info) ? sanitiseText(error.info) : Option.none(),
+    }),
+  );
+
+/**
+ * Turns a {@link RequestFailed} failure whose reason is an
+ * {@link ApiErrorFailure} with one of `codes` (the codes an endpoint uses to
+ * say the page or entity asked for doesn't exist) into a success with
+ * `None`, and wraps every other success in `Some`. Every other failure,
+ * including an {@link ApiErrorFailure} with any other code, passes through.
+ *
+ * @example
+ * ```ts
+ * import * as Effect from "effect/Effect";
+ * import * as Schema from "effect/Schema";
+ * import { Core } from "@thomasfosterau/effect-wikimedia";
+ *
+ * const parsed = Effect.gen(function* () {
+ *   const client = yield* Core.WikimediaClient;
+ *   return yield* client
+ *     .getJson(
+ *       { host: "en.wikipedia.org", path: "/w/api.php", params: { action: "parse", page: "Nope" } },
+ *       Schema.Struct({ parse: Schema.optional(Schema.Unknown) }),
+ *     )
+ *     .pipe(Core.absentOnApiError(["missingtitle"]));
+ * });
+ * ```
+ */
+export const absentOnApiError =
+  (codes: ReadonlyArray<string>) =>
+  <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<Option.Option<A>, E, R> =>
+    self.pipe(
+      Effect.asSome,
+      Effect.catchIf(
+        (error: E) =>
+          error instanceof RequestFailed &&
+          P.isTagged(error.reason, "ApiErrorFailure") &&
+          codes.includes(error.reason.code),
+        () => Effect.succeedNone,
+      ),
+    );
 
 /** Bounds how many extra attempts / how long a single wait can be for {@link withMaxlagRetry}. */
 export interface RetryOptions {
@@ -755,6 +875,44 @@ export interface WikimediaRequest {
   readonly maxlagSeconds?: Option.Option<number>;
 }
 
+/** The URL of `request` before its query string is added. */
+const requestUrl = (request: WikimediaRequest): URL =>
+  new URL(`https://${request.host}${request.path}`);
+
+/** Whether `request` targets the Action API (`/w/api.php`). */
+const isActionApi = (request: WikimediaRequest): boolean =>
+  requestUrl(request).pathname === ACTION_API_PATH;
+
+/** The Action API's `warnings` block: one entry per module that warned. */
+const ApiWarnings = Schema.Struct({
+  warnings: Schema.Record(Schema.String, Schema.Json),
+});
+
+/** How many distinct warnings one client remembers having logged. */
+const MAX_LOGGED_WARNINGS = 1000;
+
+/**
+ * Each module's warning text in an Action API body: `{ "*": text }` in
+ * `formatversion=1`, `{ "warnings": text }` in `formatversion=2`, or a
+ * placeholder for any other shape, so the module still shows up.
+ */
+const readWarnings = (body: Schema.Json): ReadonlyArray<readonly [string, string]> =>
+  Option.match(Schema.decodeUnknownOption(ApiWarnings)(body), {
+    onNone: () => [],
+    onSome: ({ warnings }) =>
+      Arr.map(R.toEntries(warnings), ([module, entry]) => {
+        const text =
+          P.isObjectOrArray(entry) && P.hasProperty(entry, "*") && P.isString(entry["*"])
+            ? entry["*"]
+            : P.isObjectOrArray(entry) &&
+                P.hasProperty(entry, "warnings") &&
+                P.isString(entry.warnings)
+              ? entry.warnings
+              : "(a warning in a shape this client does not read)";
+        return [module.slice(0, MAX_ERROR_CODE_LENGTH), text.slice(0, MAX_TEXT_FIELD_LENGTH)];
+      }),
+  });
+
 /**
  * Builds the request URL for an already-validated {@link WikimediaRequest}.
  * `host` must already have passed {@link normaliseWikimediaHost} — this
@@ -766,7 +924,7 @@ export interface WikimediaRequest {
  * surface that calls `/w/api.php` can't forget it.
  */
 function buildUrl(request: WikimediaRequest): string {
-  const url = new URL(`https://${request.host}${request.path}`);
+  const url = requestUrl(request);
   const search = new URLSearchParams(request.params ?? {});
   const maxlag = request.maxlagSeconds ?? Option.some(DEFAULT_MAXLAG_SECONDS);
   if (Option.isSome(maxlag)) search.set("maxlag", String(maxlag.value));
@@ -941,16 +1099,65 @@ const makeWikimediaClient = Effect.fnUntraced(function* () {
     return response;
   });
 
+  const loggedWarnings = MutableHashSet.empty<string>();
+
+  /**
+   * Logs each of the Action API `warnings` in `body` (MediaWiki's deprecation
+   * notices among them) at `Warning` level, once per host, module and text for
+   * this client, and annotates the attempt's span with them all.
+   */
+  const reportWarnings = Effect.fnUntraced(function* (
+    request: WikimediaRequest,
+    body: Schema.Json,
+  ) {
+    const warnings = readWarnings(body);
+    if (!Arr.isReadonlyArrayNonEmpty(warnings)) return;
+    yield* Effect.annotateCurrentSpan(
+      "wikimedia.warnings",
+      Arr.map(warnings, ([module, text]) => `${module}: ${text}`).join("\n"),
+    );
+    const unseen = Arr.filter(warnings, ([module, text]) => {
+      const key = `${request.host}\u0000${module}\u0000${text}`;
+      if (
+        MutableHashSet.has(loggedWarnings, key) ||
+        MutableHashSet.size(loggedWarnings) >= MAX_LOGGED_WARNINGS
+      )
+        return false;
+      MutableHashSet.add(loggedWarnings, key);
+      return true;
+    });
+    yield* Effect.forEach(
+      unseen,
+      ([module, text]) =>
+        Effect.logWarning("wikimedia: Action API warning").pipe(
+          Effect.annotateLogs({
+            "wikimedia.host": request.host,
+            "wikimedia.module": module,
+            "wikimedia.warning": text,
+          }),
+        ),
+      { concurrency: 1, discard: true },
+    );
+  });
+
   const getJsonOnce = Effect.fnUntraced(function* <S extends Schema.Top>(
     request: WikimediaRequest,
     schema: S,
   ): Effect.fn.Return<S["Type"], WikimediaError, S["DecodingServices"]> {
     const response = yield* respond(request);
     const body = yield* response.json.pipe(Effect.mapError(fromHttpClientError));
-    if (Option.isSome(detectMaxlagSignal(body)))
-      return yield* new RateLimited({
-        retryAfterSeconds: retryAfterSeconds(response.headers["retry-after"]),
-      });
+    if (isActionApi(request)) {
+      yield* reportWarnings(request, body);
+      const apiError = detectApiError(body);
+      if (Option.isSome(apiError)) {
+        yield* Effect.annotateCurrentSpan("wikimedia.error.code", apiError.value.code);
+        return yield* HashSet.has(RATE_LIMIT_CODES, apiError.value.code)
+          ? new RateLimited({
+              retryAfterSeconds: retryAfterSeconds(response.headers["retry-after"]),
+            })
+          : new RequestFailed({ reason: apiError.value });
+      }
+    }
     return yield* Schema.decodeEffect(schema)(body).pipe(
       Effect.mapError(
         (error) => new RequestFailed({ reason: new DecodeFailure({ cause: error }) }),
@@ -1095,11 +1302,18 @@ export class WikimediaClient extends Context.Service<
     /**
      * Sends a GET for `request` and decodes the JSON body through `schema`.
      * Fails with {@link InvalidRequest} for a host outside the allowed
-     * families, {@link RateLimited} for a `429` / `503` or a `maxlag` error
-     * body once `retry` (default {@link RetryPolicy}) is exhausted, and
-     * {@link RequestFailed} for any other non-2xx status, a transport error,
-     * a body that does not match `schema`, or an attempt that outlasts
-     * {@link RequestTimeout}.
+     * families, {@link RateLimited} for a `429` / `503` or a `maxlag` /
+     * `ratelimited` error body once `retry` (default {@link RetryPolicy}) is
+     * exhausted, and {@link RequestFailed} for any other non-2xx status, a
+     * transport error, any other Action API error body
+     * ({@link ApiErrorFailure}), a body that does not match `schema`, or an
+     * attempt that outlasts {@link RequestTimeout}.
+     *
+     * For an Action API request (`/w/api.php`) it also reads the body's
+     * `warnings` block, MediaWiki's deprecation notices among them: each is
+     * logged at `Warning` level once per host, module and text for this
+     * client, and all of them annotate the attempt's span as
+     * `wikimedia.warnings`.
      */
     readonly getJson: <S extends Schema.Top>(
       request: WikimediaRequest,

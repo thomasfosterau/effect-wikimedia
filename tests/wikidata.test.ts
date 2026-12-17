@@ -17,6 +17,7 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Option from "effect/Option";
+import * as Order from "effect/Order";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
 import { Core, Wikidata } from "../src/index.ts";
@@ -444,6 +445,48 @@ describe("Wikidata.getEntities — batching", () => {
       expect(result.Q999999999).toBeUndefined();
     }),
   );
+
+  it.effect("splits a batch Wikibase rejects with no-such-entity, keeping the other ids", () =>
+    Effect.gen(function* () {
+      const { urls, provideClient } = stubWikidata((url) => {
+        const requested = (url.searchParams.get("ids") ?? "").split("|");
+        return Arr.contains(requested, "L999999999")
+          ? {
+              error: {
+                code: "no-such-entity",
+                info: 'Could not find an entity with the ID "L999999999".',
+              },
+            }
+          : { entities: R.fromEntries(Arr.map(requested, (id) => [id, { id, type: "item" }])) };
+      });
+      const result = yield* Wikidata.getEntities("www.wikidata.org", [
+        "Q1",
+        "L999999999",
+        "Q2",
+      ]).pipe(provideClient);
+      expect(Arr.sort(R.keys(result), Order.String)).toEqual(["Q1", "Q2"]);
+      expect(requestedIds(urls)).toEqual([
+        ["Q1", "L999999999", "Q2"],
+        ["Q1"],
+        ["L999999999"],
+        ["Q2"],
+      ]);
+    }),
+  );
+
+  it.effect("fails on any other API error code instead of returning no entities", () =>
+    Effect.gen(function* () {
+      const { provideClient } = stubWikidata(() => ({
+        error: { code: "param-illegal", info: "The parameter ids is illegal." },
+      }));
+      const error = yield* Effect.flip(
+        Wikidata.getEntities("www.wikidata.org", ["Q1"]).pipe(provideClient),
+      );
+      assertInstanceOf(error, Core.RequestFailed);
+      assertInstanceOf(error.reason, Core.ApiErrorFailure);
+      expect(error.reason.code).toBe("param-illegal");
+    }),
+  );
 });
 
 // ── Batched single-entity lookup ─────────────────────────────────────────
@@ -546,11 +589,36 @@ describe("Wikidata.getEntity — batching", () => {
       expect(urls).toHaveLength(1);
     }),
   );
+
+  it.effect("returns None for an entity Wikibase reports as no-such-entity", () =>
+    Effect.gen(function* () {
+      const { provideClient } = stubWikidata(() => ({
+        error: { code: "no-such-entity", info: "Could not find an entity." },
+      }));
+      expect(
+        yield* Wikidata.getEntity("www.wikidata.org", "L999999999").pipe(provideClient),
+      ).toEqual(Option.none());
+    }),
+  );
 });
 
 // ── wbsearchentities ─────────────────────────────────────────────────────
 
 describe("Wikidata.searchEntities", () => {
+  it.effect("fails on an API error body rather than returning no hits", () =>
+    Effect.gen(function* () {
+      const { provideClient } = stubWikidata(() => ({
+        error: { code: "badvalue", info: 'Unrecognized value for parameter "type": nope.' },
+      }));
+      const error = yield* Effect.flip(
+        Wikidata.searchEntities("www.wikidata.org", "Douglas Adams").pipe(provideClient),
+      );
+      assertInstanceOf(error, Core.RequestFailed);
+      assertInstanceOf(error.reason, Core.ApiErrorFailure);
+      expect(error.reason.code).toBe("badvalue");
+    }),
+  );
+
   it.effect("normalises hits and drops entries whose id is not a valid entity id", () =>
     Effect.gen(function* () {
       const { urls, provideClient } = stubWikidata(() => ({

@@ -6,8 +6,11 @@
  * @module tests/lenient
  */
 
+import { it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Metric from "effect/Metric";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
 import { Core } from "../src/index.ts";
 
 const Response = Schema.Struct({
@@ -39,6 +42,15 @@ describe("lenient response fields", () => {
   it("leaves an array element of the wrong kind undefined, in place", () => {
     expect(decode({ aliases: ["a", 7, "b"] })).toEqual({ aliases: ["a", undefined, "b"] });
   });
+
+  it.effect("counts each dropped leaf in lenientDrops", () =>
+    Effect.gen(function* () {
+      const before = yield* Metric.value(Core.lenientDrops);
+      yield* Schema.decodeUnknownEffect(Response)({ title: 7, id: 6, aliases: ["a", 7] });
+      const after = yield* Metric.value(Core.lenientDrops);
+      expect(after.count - before.count).toBe(2);
+    }),
+  );
 
   it("still fails when the container itself isn't an object", () => {
     expect(() => decode("not an object")).toThrow("Expected object");

@@ -294,6 +294,39 @@ describe("Action.getPageMetadata", () => {
     }),
   );
 
+  it.effect("fails RequestFailed with the code when the API rejects a parameter", () =>
+    Effect.gen(function* () {
+      const { provideClient } = stubClient({
+        "action=query": {
+          body: { error: { code: "badvalue", info: 'Unrecognized value for parameter "inprop".' } },
+        },
+      });
+      const error = yield* Effect.flip(
+        Action.getPageMetadata("en.wikipedia.org", "Douglas Adams").pipe(provideClient),
+      );
+      assertInstanceOf(error, Core.RequestFailed);
+      assertInstanceOf(error.reason, Core.ApiErrorFailure);
+      expect(error.reason.code).toBe("badvalue");
+      expect(error.reason.info).toEqual(Option.some('Unrecognized value for parameter "inprop".'));
+    }),
+  );
+
+  it.effect("fails rather than reading an access error as a missing page", () =>
+    Effect.gen(function* () {
+      const { provideClient } = stubClient({
+        "action=query": {
+          body: { error: { code: "readapidenied", info: "You need read permission." } },
+        },
+      });
+      const error = yield* Effect.flip(
+        Action.getWikitext("en.wikipedia.org", "Douglas Adams").pipe(provideClient),
+      );
+      assertInstanceOf(error, Core.RequestFailed);
+      assertInstanceOf(error.reason, Core.ApiErrorFailure);
+      expect(error.reason.code).toBe("readapidenied");
+    }),
+  );
+
   it.effect("returns None for an existing special page", () =>
     Effect.gen(function* () {
       const { provideClient } = stubClient({
@@ -473,6 +506,57 @@ describe("Action.parsePage", () => {
       expect(
         yield* Action.parsePage("en.wikipedia.org", "Nonexistent").pipe(provideClient),
       ).toEqual(Option.none());
+    }),
+  );
+
+  it.effect("returns None for a title the endpoint rejects as invalid", () =>
+    Effect.gen(function* () {
+      const { provideClient } = stubClient({
+        "action=parse": { body: { error: { code: "invalidtitle", info: 'Bad title "<".' } } },
+      });
+      expect(
+        yield* Action.parsePage("en.wikipedia.org", "Talk:../Foo").pipe(provideClient),
+      ).toEqual(Option.none());
+    }),
+  );
+
+  it.effect("fails RateLimited on a ratelimited error once retries are exhausted", () =>
+    Effect.gen(function* () {
+      const { urls, provideClient } = stubClient({
+        "action=parse": {
+          body: { error: { code: "ratelimited", info: "You've exceeded your rate limit." } },
+          headers: { "retry-after": "0" },
+        },
+      });
+      const error = yield* Effect.flip(
+        Action.parsePage("en.wikipedia.org", "Douglas Adams", {
+          maxRetries: 1,
+          maxDelaySeconds: 0,
+        }).pipe(provideClient),
+      );
+      assertInstanceOf(error, Core.RateLimited);
+      expect(urls).toHaveLength(2);
+    }),
+  );
+
+  it.effect("fails RequestFailed with the code on a server-side exception", () =>
+    Effect.gen(function* () {
+      const { provideClient } = stubClient({
+        "action=parse": {
+          body: {
+            error: {
+              code: "internal_api_error_DBQueryError",
+              info: "[abc123] Caught exception of type Wikimedia\\Rdbms\\DBQueryError",
+            },
+          },
+        },
+      });
+      const error = yield* Effect.flip(
+        Action.parsePage("en.wikipedia.org", "Douglas Adams").pipe(provideClient),
+      );
+      assertInstanceOf(error, Core.RequestFailed);
+      assertInstanceOf(error.reason, Core.ApiErrorFailure);
+      expect(error.reason.code).toBe("internal_api_error_DBQueryError");
     }),
   );
 });
