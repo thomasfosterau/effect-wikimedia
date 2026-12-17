@@ -31,7 +31,7 @@ Every namespace is exported from the package root and from its own subpath (`@th
 | Namespace        | For                                                                                                           |
 | ---------------- | ------------------------------------------------------------------------------------------------------------- |
 | `Core`           | The shared client (`WikimediaClient`), host validation, errors, the User-Agent and the `maxlag` retry policy. |
-| `Action`         | The Action API (`/w/api.php`): wikitext, page metadata, search, parse, text settings, a page's item and lead. |
+| `Action`         | The Action API (`/w/api.php`): wikitext, page metadata, search, parse, listings, revisions, recent changes.   |
 | `Rest`           | The REST API and Parsoid (`/w/rest.php/v1`): page and revision metadata, rendered HTML.                       |
 | `Edit`           | Page edits and Wikidata entity edits as an authenticated user, with CSRF tokens and conflict detection.       |
 | `Commons`        | Commons file URLs and file info.                                                                              |

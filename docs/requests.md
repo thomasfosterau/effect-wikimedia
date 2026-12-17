@@ -105,3 +105,11 @@ The library takes tokens; it doesn't run the authorization flow. The redirect to
 `Edit.page` and `Edit.entity` write as the user in `Core.WikimediaAuth` (see `Core.WikimediaAuth.layerOAuth2`). Every edit names the revision it was made from, and fails with `Edit.EditConflict` when the page or entity has changed since: read it again, reapply the change, and send it with the new revision id. The CSRF token is fetched for each edit and travels in the POST body; after `badtoken` it is fetched once more. An edit is retried only after a `maxlag` or `ratelimited` answer, which MediaWiki sends without saving, so a timeout or a server error never sends it twice.
 
 Automated editing is governed by each wiki's bot policy. On Wikipedia and Wikidata an account that edits in bulk needs a bot flag and the community's approval first ([Wikipedia:Bot policy](https://en.wikipedia.org/wiki/Wikipedia:Bot_policy), [Wikidata:Bots](https://www.wikidata.org/wiki/Wikidata:Bots)). Pass `bot: true` only from an account with the bot right, and keep edits slow: the client's `maxlag` handling backs off when the servers are lagged.
+
+## Listings and continuation
+
+`Action.query(host, params, schema)` is a `Stream` of every page of an `action=query` request. Each request merges the previous answer's `continue` object into `params`, and the stream ends when an answer has none. It is lazy: interrupting it, or taking only the first few elements, sends no further request. It stops after `maxRequests` requests (50 by default, and at most 50), so a listing over a large category reads at most 50 pages of `max` results unless you resume it.
+
+Only continuation keys (`continue`, and keys ending in `continue` or `offset`, such as `cmcontinue` or `sroffset`) pass from an answer into the next request, so a tampered answer can't change the request's action, list or origin. `params` may not set `action`, `format`, `formatversion`, `continue`, `rawcontinue`, `origin`, `crossorigin`, `maxlag` or `assert`.
+
+`Action.categoryMembers`, `backlinks`, `allPages`, `revisions` and `recentChanges` are typed listings built on it.
