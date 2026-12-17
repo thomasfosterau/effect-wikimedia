@@ -13,23 +13,17 @@
  * @module tests/roundtrip
  */
 
-import { layer } from "@effect/vitest";
+import { it, layer } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Struct from "effect/Struct";
+import * as Arbitrary from "effect/Arbitrary";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Order from "effect/Order";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
 import { type Node, parse, serialize, serializeNode, walk } from "../src/wikitext/index.ts";
 import { readFixture, readFixtureNames } from "./helpers/fixtures.ts";
-
-/** `JSON.stringify` through the `Schema` JSON boundary (encoding `Unknown` is the identity). */
-const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
-
-/** `f(0)`, …, `f(n - 1)` in order; empty when `n <= 0` (`Arr.makeBy` never is). */
-const times = <A>(n: number, f: (i: number) => A): ReadonlyArray<A> =>
-  n <= 0 ? [] : Arr.makeBy(n, f);
 
 /**
  * The recorded wikitext fixtures, named here so each gets its own tests; the
@@ -87,45 +81,24 @@ layer(NodeServices.layer)("corpus round-trip", (it) => {
 
 // ── property-based fuzz ────────────────────────────────────────────────
 
-/** A tiny deterministic xorshift PRNG so fuzz failures are reproducible. */
-function prng(seed: number): () => number {
-  let s = seed >>> 0 || 1;
-  return () => {
-    s ^= s << 13;
-    s ^= s >>> 17;
-    s ^= s << 5;
-    return (s >>> 0) / 0xffffffff;
-  };
-}
-
 // An alphabet skewed toward the structural delimiters that stress the
 // parser, plus a little prose and whitespace.
 const FUZZ_ALPHABET = "{}[]<>|='\"&#;-!/*abcde 12\nö".split("");
 
-function randomWikitext(rand: () => number, maxLen: number): string {
-  const len = Math.floor(rand() * maxLen);
-  return times(len, () => FUZZ_ALPHABET[Math.floor(rand() * FUZZ_ALPHABET.length)]).join("");
-}
+/** Strings of up to 200 characters from {@link FUZZ_ALPHABET}, shrinking toward shorter ones. */
+const Wikiish = Arbitrary.array(Arbitrary.schema(Schema.Literals(FUZZ_ALPHABET)), {
+  maxLength: 200,
+}).pipe(Arbitrary.map(Arr.join("")));
 
 describe("fuzz: never throws, always round-trips", () => {
-  it("survives 5000 random structural strings", () => {
-    const rand = prng(0x9e3779b9);
-    Arr.forEach(
-      times(5000, (i) => i),
-      (i) => {
-        const input = randomWikitext(rand, 200);
-        let out: string;
-        expect(
-          () => {
-            out = serialize(parse(input));
-          },
-          `input #${i}: ${encodeJson(input)}`,
-        ).not.toThrow();
-        out = serialize(parse(input));
-        expect(out, `round-trip #${i}: ${encodeJson(input)}`).toBe(input);
-      },
-    );
-  });
+  it.prop(
+    "round-trips random structural strings",
+    [Wikiish],
+    ([input]) => {
+      expect(serialize(parse(input))).toBe(input);
+    },
+    { arbitrary: { runs: 5000 } },
+  );
 
   it("survives adversarial delimiter storms", () => {
     const cases = [
@@ -201,25 +174,30 @@ const TABLE_ATOMS = [
   ">",
 ];
 
-function randomTable(rand: () => number): string {
-  const open = rand() < 0.3 ? "{|\n|+" : "{|\n";
-  const len = Math.floor(rand() * 60);
-  const out =
-    open + times(len, () => TABLE_ATOMS[Math.floor(rand() * TABLE_ATOMS.length)]).join("");
-  return rand() < 0.8 ? `${out}\n|}` : out;
-}
+/**
+ * Tables of up to 60 {@link TABLE_ATOMS}, with or without a caption line and
+ * the closing `|}`.
+ */
+const RandomTable = Arbitrary.all({
+  caption: Arbitrary.schema(Schema.Boolean),
+  atoms: Arbitrary.array(Arbitrary.schema(Schema.Literals(TABLE_ATOMS)), { maxLength: 60 }),
+  closed: Arbitrary.schema(Schema.Boolean),
+}).pipe(
+  Arbitrary.map(({ caption, atoms, closed }) => {
+    const out = (caption ? "{|\n|+" : "{|\n") + atoms.join("");
+    return closed ? `${out}\n|}` : out;
+  }),
+);
 
 describe("fuzz: tables with nested constructs", () => {
-  it("round-trips 3000 random tables with every span its own source slice", () => {
-    const rand = prng(0x13213213);
-    Arr.forEach(
-      times(3000, (i) => i),
-      (i) => {
-        const input = randomTable(rand);
-        const doc = parse(input);
-        expect(serialize(doc), `round-trip #${i}: ${encodeJson(input)}`).toBe(input);
-        assertSpanFidelity(input, doc);
-      },
-    );
-  });
+  it.prop(
+    "round-trips random tables with every span its own source slice",
+    [RandomTable],
+    ([input]) => {
+      const doc = parse(input);
+      expect(serialize(doc)).toBe(input);
+      assertSpanFidelity(input, doc);
+    },
+    { arbitrary: { runs: 3000 } },
+  );
 });
