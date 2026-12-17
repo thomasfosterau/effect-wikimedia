@@ -45,7 +45,7 @@ import * as P from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientRequest } from "effect/http";
-import { UserAgent } from "../core.ts";
+import { UserAgent } from "../core/index.ts";
 import type { MultistreamRange } from "./multistream.ts";
 
 // ── Error & etiquette ────────────────────────────────────────────────────

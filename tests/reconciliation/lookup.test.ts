@@ -38,7 +38,7 @@ import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import * as Core from "../../src/core.ts";
+import * as Core from "../../src/core/index.ts";
 import {
   ClassHierarchyCache,
   classHierarchyCacheLayer,

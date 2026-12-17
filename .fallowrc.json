@@ -10,7 +10,7 @@
   "ignoreExports": [
     // Same-named public API on separate namespaces, which may not import each other.
     {
-      "file": "src/{action,wikidata}.ts",
+      "file": "src/{action,wikidata}/**",
       "exports": ["MAX_SEARCH_RESULTS", "normaliseSearch"]
     }
   ],
@@ -19,11 +19,11 @@
   // checks the same on the bundled output.
   "boundaries": {
     "zones": [
-      { "name": "core", "patterns": ["src/core.ts"] },
-      { "name": "action", "patterns": ["src/action.ts"] },
+      { "name": "core", "patterns": ["src/core/**"] },
+      { "name": "action", "patterns": ["src/action/**"] },
       { "name": "rest", "patterns": ["src/rest.ts"] },
       { "name": "commons", "patterns": ["src/commons.ts"] },
-      { "name": "wikidata", "patterns": ["src/wikidata.ts"] },
+      { "name": "wikidata", "patterns": ["src/wikidata/**"] },
       { "name": "sparql", "patterns": ["src/sparql.ts"] },
       { "name": "wikitext", "patterns": ["src/wikitext/**"] },
       { "name": "dumps", "patterns": ["src/dumps/**"] },
@@ -52,7 +52,7 @@
   },
   "duplicates": {
     "ignoredClones": [
-      // src/action.ts: two near-identical request builders.
+      // src/action/: two near-identical request builders.
       "dup:f34feed5:2"
     ]
   },

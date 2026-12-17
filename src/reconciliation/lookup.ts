@@ -30,9 +30,9 @@
  * @module reconciliation/lookup
  */
 
-import * as Action from "../action.ts";
-import * as Core from "../core.ts";
-import * as Wikidata from "../wikidata.ts";
+import * as Action from "../action/index.ts";
+import * as Core from "../core/index.ts";
+import * as Wikidata from "../wikidata/index.ts";
 import * as Arr from "effect/Array";
 import * as Cache from "effect/Cache";
 import type * as Duration from "effect/Duration";

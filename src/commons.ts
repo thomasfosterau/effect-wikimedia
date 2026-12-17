@@ -27,7 +27,7 @@ import {
   type RetryOptions,
   toNonNegativeInt,
   WikimediaClient,
-} from "./core.ts";
+} from "./core/index.ts";
 
 // ── FilePath URL construction ───────────────────────────────────────────
 

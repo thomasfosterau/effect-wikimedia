@@ -18,7 +18,7 @@ import * as P from "effect/Predicate";
 import type * as R from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { normaliseTitle, normaliseWikimediaHost } from "../core.ts";
+import { normaliseTitle, normaliseWikimediaHost } from "../core/index.ts";
 
 /**
  * A provider-neutral Wikidata candidate match. Every string field is

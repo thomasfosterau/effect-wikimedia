@@ -39,7 +39,7 @@ import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { InvalidRequest, lenientField, type RetryOptions, WikimediaClient } from "./core.ts";
+import { InvalidRequest, lenientField, type RetryOptions, WikimediaClient } from "./core/index.ts";
 
 /** The default WDQS host — the public Wikidata Query Service SPARQL endpoint. */
 export const WDQS_HOST = "query.wikidata.org";

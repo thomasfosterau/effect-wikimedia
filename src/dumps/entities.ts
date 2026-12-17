@@ -45,7 +45,7 @@ import {
   parsePropertyId,
   type WikidataItem,
   type WikidataLexeme,
-} from "../wikidata.ts";
+} from "../wikidata/index.ts";
 
 // ── Record model ─────────────────────────────────────────────────────────
 
