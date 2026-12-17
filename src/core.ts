@@ -38,6 +38,7 @@
  */
 
 import * as Arr from "effect/Array";
+import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -46,6 +47,7 @@ import * as HashSet from "effect/HashSet";
 import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as MutableHashMap from "effect/MutableHashMap";
+import * as MutableRef from "effect/MutableRef";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
@@ -685,6 +687,12 @@ export const RequestTimeout: Context.Reference<Duration.Input> = Context.Referen
  * doesn't count against {@link RequestTimeout}. Each host has its own limit,
  * so `en.wikipedia.org` and `www.wikidata.org` don't wait on each other.
  *
+ * A {@link RateLimited} answer (`429`, `503` or a `maxlag` error) pauses its
+ * host for the wait the server asked for: every request to that host waits
+ * it out before it is sent, whichever fiber it comes from, and one whose
+ * {@link RetryOptions.maxDelaySeconds} is shorter than the time left fails
+ * with {@link RateLimited} without being sent. Other hosts carry on.
+ *
  * Read once, when the client's layer is built, like {@link UserAgent}: set it
  * with `Core.wikimediaLayer.pipe(Layer.provide(Layer.succeed(Core.MaxConcurrentRequests, 1)))`.
  * A value below 1, or one that isn't an integer, is rounded down to an
@@ -804,14 +812,52 @@ const validated = (request: WikimediaRequest): Effect.Effect<WikimediaRequest, I
   });
 
 /**
- * Runs one attempt under `permit` (a host's {@link MaxConcurrentRequests}
- * slot), then under {@link RequestTimeout} and in its own span, and retries
- * it under `retry` or the {@link RetryPolicy} in context. The permit is
- * released between attempts, so a retry's wait doesn't hold it.
+ * The requests in flight to one host: its {@link MaxConcurrentRequests}
+ * permits, and the clock time (milliseconds) before which no request may be
+ * sent to it, set when the host answers {@link RateLimited}.
+ */
+interface HostGate {
+  readonly semaphore: Semaphore.Semaphore;
+  readonly notBefore: MutableRef.MutableRef<number>;
+}
+
+/**
+ * Waits until `gate`'s host may be sent to again. A pause longer than
+ * `policy.maxDelaySeconds` fails at once with a {@link RateLimited} for the
+ * time left, sending nothing, as a request rate-limited for that long would.
+ */
+const awaitHost = (gate: HostGate, policy: RetryOptions): Effect.Effect<void, RateLimited> =>
+  Effect.flatMap(Clock.currentTimeMillis, (now) => {
+    const waitMillis = MutableRef.get(gate.notBefore) - now;
+    if (waitMillis <= 0) return Effect.void;
+    const seconds = Math.ceil(waitMillis / 1000);
+    return seconds > policy.maxDelaySeconds
+      ? Effect.fail(new RateLimited({ retryAfterSeconds: seconds }))
+      : Effect.sleep(Duration.millis(waitMillis));
+  });
+
+/** Pauses `gate`'s host for the wait a {@link RateLimited} answer asks for. */
+const pauseHost = (gate: HostGate, error: WikimediaError): Effect.Effect<void> =>
+  P.isTagged(error, "RateLimited")
+    ? Effect.map(Clock.currentTimeMillis, (now) => {
+        MutableRef.update(gate.notBefore, (current) =>
+          Math.max(current, now + error.retryAfterSeconds * 1000),
+        );
+      })
+    : Effect.void;
+
+/**
+ * Runs one attempt under one of `gate`'s permits (a host's
+ * {@link MaxConcurrentRequests} slot), then under {@link RequestTimeout} and
+ * in its own span, and retries it under `retry` or the {@link RetryPolicy}
+ * in context. The permit is released between attempts, so a retry's wait
+ * doesn't hold it. A {@link RateLimited} answer pauses the whole host: every
+ * attempt to it, from any fiber, waits out the server's `Retry-After` before
+ * it is sent, rather than only the attempt that received it.
  */
 const send = <A, R>(
   attempt: Effect.Effect<A, WikimediaError, R>,
-  permit: <B, E, R2>(effect: Effect.Effect<B, E, R2>) => Effect.Effect<B, E, R2>,
+  gate: HostGate,
   retry?: RetryOptions,
 ): Effect.Effect<A, WikimediaError, R> =>
   Effect.gen(function* () {
@@ -828,9 +874,12 @@ const send = <A, R>(
           ),
       }),
       Effect.withSpan("WikimediaClient.attempt"),
-      permit,
+      Effect.tapError((error) => pauseHost(gate, error)),
     );
-    return yield* withMaxlagRetry(timed, policy);
+    return yield* withMaxlagRetry(
+      Semaphore.withPermit(gate.semaphore)(Effect.andThen(awaitHost(gate, policy), timed)),
+      policy,
+    );
   });
 
 /**
@@ -842,16 +891,17 @@ const makeWikimediaClient = Effect.fnUntraced(function* () {
   const baseClient = yield* HttpClient.HttpClient;
   const userAgent = yield* UserAgent;
   const maxConcurrent = Math.max(1, Math.floor(yield* MaxConcurrentRequests));
-  const hostSemaphores = MutableHashMap.empty<string, Semaphore.Semaphore>();
-  /** The permit for `host`, whose semaphore is made the first time the host is requested. */
-  const hostPermit = (host: string) =>
-    Semaphore.withPermit(
-      Option.getOrElse(MutableHashMap.get(hostSemaphores, host), () => {
-        const semaphore = Semaphore.makeUnsafe(maxConcurrent);
-        MutableHashMap.set(hostSemaphores, host, semaphore);
-        return semaphore;
-      }),
-    );
+  const hostGates = MutableHashMap.empty<string, HostGate>();
+  /** The gate for `host`, made the first time the host is requested. */
+  const hostGate = (host: string): HostGate =>
+    Option.getOrElse(MutableHashMap.get(hostGates, host), () => {
+      const gate: HostGate = {
+        semaphore: Semaphore.makeUnsafe(maxConcurrent),
+        notBefore: MutableRef.make(0),
+      };
+      MutableHashMap.set(hostGates, host, gate);
+      return gate;
+    });
   const client = baseClient.pipe(
     HttpClient.mapRequest((req) =>
       req.pipe(
@@ -914,7 +964,7 @@ const makeWikimediaClient = Effect.fnUntraced(function* () {
     retry?: RetryOptions,
   ): Effect.Effect<S["Type"], WikimediaError, S["DecodingServices"]> =>
     Effect.flatMap(validated(request), (valid) =>
-      send(getJsonOnce(valid, schema), hostPermit(valid.host), retry),
+      send(getJsonOnce(valid, schema), hostGate(valid.host), retry),
     );
 
   const getText = (
@@ -929,7 +979,7 @@ const makeWikimediaClient = Effect.fnUntraced(function* () {
             P.isTagged(error, "HttpClientError") ? fromHttpClientError(error) : error,
           ),
         ),
-        hostPermit(valid.host),
+        hostGate(valid.host),
         retry,
       ),
     );

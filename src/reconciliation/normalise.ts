@@ -138,14 +138,17 @@ export function itemToCandidate(
 
 // ── wbgetentities → enrich facts ──────────────────────────
 
-/** The values of every `value`-kind statement on `property`, in claim order. */
+/**
+ * The values of every preferred and normal `value`-kind statement on
+ * `property`, in claim order. Deprecated statements are left out, as
+ * {@link rankedValues} leaves them out: Wikibase marks them as known to be
+ * wrong, so they never become a fact or an instance-of class.
+ */
 function statementValues(
   item: Wikidata.WikidataItem,
   property: string,
 ): readonly Wikidata.DataValue[] {
-  return Arr.filterMap(item.claims[property] ?? [], ({ mainsnak }) =>
-    P.isTagged(mainsnak, "value") ? Result.succeed(mainsnak.value) : Result.failVoid,
-  );
+  return Arr.map(rankedValues(item, property), ([value]) => value);
 }
 
 /**

@@ -41,9 +41,13 @@ import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as HashMap from "effect/HashMap";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
+import * as Request from "effect/Request";
+import * as RequestResolver from "effect/RequestResolver";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import {
@@ -411,6 +415,16 @@ const ArticlePage = Schema.Struct({
   extract: lenientField(Schema.String),
 });
 
+/** `from` → `to` title renames in a query response (`normalized`, `converted`, `redirects`). */
+const TitleRenames = lenientArray(
+  Schema.Struct({
+    /** The title before the rename. */
+    from: lenientField(Schema.String),
+    /** The title after it. */
+    to: lenientField(Schema.String),
+  }),
+);
+
 /**
  * Lenient schema for the `action=query&redirects=1` response envelope that
  * {@link getWikibaseItem} and {@link getLeadExtract} decode before
@@ -424,10 +438,18 @@ export const ArticleResponse = Schema.Struct({
   /** The query result; absent on an error response. */
   query: Schema.optional(
     Schema.Struct({
-      /** The requested page after redirects, keyed by page ID. */
+      /** How MediaWiki normalised each requested title (`foo_bar` → `Foo bar`). */
+      normalized: Schema.optional(TitleRenames),
+      /** How MediaWiki converted a title to another variant of the wiki's language. */
+      converted: Schema.optional(TitleRenames),
+      /** The redirects followed, from the redirect's title to its target's. */
+      redirects: Schema.optional(TitleRenames),
+      /** The requested pages after redirects, keyed by page ID. */
       pages: Schema.optional(Schema.Record(Schema.String, ArticlePage)),
     }),
   ),
+  /** Present when a batch's extracts didn't all fit in the response. */
+  continue: Schema.optional(Schema.Unknown),
 });
 export type ArticleResponse = typeof ArticleResponse.Type;
 
@@ -455,28 +477,264 @@ function toItemId(value?: string): Option.Option<string> {
   );
 }
 
+// ── Batched article lookups ──────────────────────────────────────────────
+
+/** How many titles one `prop=pageprops` request carries: the Action API's anonymous limit. */
+const MAX_ITEM_TITLES_PER_REQUEST = 50;
+
+/** How many titles one lead request carries: TextExtracts' `exlimit` with `exintro`. */
+const MAX_LEAD_TITLES_PER_REQUEST = 20;
+
+/** The most characters a batch's `titles` parameter may take once percent-encoded. */
+const MAX_TITLES_PARAM_LENGTH = 6000;
+
+/** How many renames (normalisation, variant conversion, redirects) a title may follow. */
+const MAX_TITLE_RENAMES = 5;
+
+/** The parameters every article lookup sends: follow a redirect, and ask for the linked item. */
+const ARTICLE_PARAMS = { redirects: "1", ppprop: "wikibase_item" } as const;
+
+/** A title compared the way MediaWiki writes it, with spaces rather than underscores. */
+const spaced = (title: string): string => title.replaceAll("_", " ");
+
+/** A rename list as a `from → to` map, keyed and valued by {@link spaced} titles. */
+const renameMap = (renames: typeof TitleRenames.Type = []): HashMap.HashMap<string, string> =>
+  HashMap.fromIterable(
+    Arr.filterMap(renames, (rename) =>
+      Option.match(
+        Option.zipWith(
+          Option.fromUndefinedOr(rename?.from),
+          Option.fromUndefinedOr(rename?.to),
+          (from, to) => [spaced(from), spaced(to)] as const,
+        ),
+        { onNone: () => Result.failVoid, onSome: Result.succeed },
+      ),
+    ),
+  );
+
 /**
- * Validates `title`, then runs an `action=query` for it that follows a
- * redirect and asks for its `wikibase_item` page property, with `params`
- * added; decodes the {@link ArticleResponse}.
+ * The part of a batched `response` that answers the requested `title`: the
+ * one-page response for the page `title` ends at, after the response's
+ * normalisation, variant conversion and redirects, or a response with no
+ * page when it names none.
+ */
+const responseFor = (response: ArticleResponse, title: string): ArticleResponse => {
+  const query = response.query;
+  const renames = Arr.map([query?.normalized, query?.converted, query?.redirects], renameMap);
+  const target = Arr.reduce(Arr.range(1, MAX_TITLE_RENAMES), spaced(title), (current) =>
+    Option.getOrElse(
+      Arr.findFirst(renames, (renamed) => HashMap.get(renamed, current)),
+      () => current,
+    ),
+  );
+  const entry = Arr.findFirst(R.toEntries(query?.pages ?? {}), ([, candidate]) =>
+    Option.exists(Option.fromUndefinedOr(candidate.title), (found) => spaced(found) === target),
+  );
+  return {
+    query: {
+      pages: Option.match(entry, {
+        onNone: () => ({}),
+        onSome: ([key, found]) => R.singleton(key, found),
+      }),
+    },
+  };
+};
+
+/** The length of `titles` as a percent-encoded `titles` parameter. */
+const titlesParamLength = (titles: readonly string[]): number =>
+  encodeURIComponent(titles.join("|")).length;
+
+/** Splits `titles` into runs whose `titles` parameter stays within {@link MAX_TITLES_PARAM_LENGTH}. */
+const chunkTitles = (titles: readonly string[]): ReadonlyArray<readonly string[]> =>
+  Arr.reduce(titles, Arr.empty<readonly string[]>(), (chunks, title) =>
+    Option.match(
+      Option.filter(
+        Arr.last(chunks),
+        (run) => titlesParamLength([...run, title]) <= MAX_TITLES_PARAM_LENGTH,
+      ),
+      {
+        onNone: () => [...chunks, [title]],
+        onSome: (run) => [...chunks.slice(0, -1), [...run, title]],
+      },
+    ),
+  );
+
+/** One article lookup kind: its request parameters, batch size, and when a page needs fetching again. */
+interface ArticleQuery {
+  readonly params: Record<string, string>;
+  readonly batchSize: number;
+  /** Whether a stored page in a continued batch response was left incomplete. */
+  readonly incomplete: (page: typeof ArticlePage.Type) => boolean;
+}
+
+/** Each title's answer in one batch. */
+type ArticleAnswers = HashMap.HashMap<string, ArticleResponse>;
+
+/**
+ * Fetches the article lookups `titles` (validated, distinct) with one
+ * request per chunk, answering each title with {@link responseFor}. A lone
+ * title gets the whole response, as an unbatched lookup did. When a batch's
+ * response is cut short (`continue`), the titles whose pages it left
+ * incomplete are fetched again in a smaller batch.
+ */
+const fetchArticles = (
+  client: WikimediaClient["Service"],
+  host: string,
+  query: ArticleQuery,
+  titles: readonly string[],
+  retry: Option.Option<RetryOptions>,
+): Effect.Effect<ArticleAnswers, WikimediaError> =>
+  Effect.map(
+    Effect.forEach(
+      chunkTitles(titles),
+      (chunk) =>
+        Effect.flatMap(
+          client.getJson(
+            actionRequest(host, "query", {
+              titles: chunk.join("|"),
+              ...ARTICLE_PARAMS,
+              ...query.params,
+            }),
+            ArticleResponse,
+            Option.getOrUndefined(retry),
+          ),
+          (response) => answersFor(client, host, query, chunk, retry, response),
+        ),
+      { concurrency: 1 },
+    ),
+    (answers) =>
+      Arr.reduce(answers, HashMap.empty<string, ArticleResponse>(), (merged, next) =>
+        HashMap.union(merged, next),
+      ),
+  );
+
+/**
+ * Each of `chunk`'s answers in `response`, fetching again the titles a
+ * continued response left incomplete (unless that is all of them, which
+ * would not make progress).
+ */
+const answersFor = (
+  client: WikimediaClient["Service"],
+  host: string,
+  query: ArticleQuery,
+  chunk: readonly string[],
+  retry: Option.Option<RetryOptions>,
+  response: ArticleResponse,
+): Effect.Effect<ArticleAnswers, WikimediaError> => {
+  if (chunk.length === 1)
+    return Effect.succeed(
+      HashMap.fromIterable(Arr.map(chunk, (title) => [title, response] as const)),
+    );
+  const answers = HashMap.fromIterable(
+    Arr.map(chunk, (title) => [title, responseFor(response, title)] as const),
+  );
+  const incomplete = Arr.filter(
+    chunk,
+    (title) =>
+      response.continue !== undefined &&
+      Option.exists(
+        Option.flatMap(HashMap.get(answers, title), (answer) => storedPage(answer.query?.pages)),
+        query.incomplete,
+      ),
+  );
+  return Arr.match(incomplete, {
+    onEmpty: () => Effect.succeed(answers),
+    onNonEmpty: (again) =>
+      again.length === chunk.length
+        ? Effect.succeed(answers)
+        : Effect.map(fetchArticles(client, host, query, again, retry), (refetched) =>
+            HashMap.union(answers, refetched),
+          ),
+  });
+};
+
+/** One article looked up through an {@link articleResolver}; equal hosts and retry policies share a request. */
+class GetArticle extends Request.TaggedClass("GetArticle")<
+  {
+    readonly host: string;
+    readonly title: string;
+    readonly retry: Option.Option<RetryOptions>;
+  },
+  ArticleResponse,
+  WikimediaError,
+  WikimediaClient
+> {}
+
+/**
+ * Resolves concurrent {@link GetArticle} requests with one `action=query`
+ * per client, host and retry policy, of at most `query.batchSize` titles. A
+ * failed request fails every lookup in it.
+ */
+const articleResolver = (query: ArticleQuery) =>
+  RequestResolver.makeGrouped<
+    GetArticle,
+    readonly [WikimediaClient["Service"], string, Option.Option<RetryOptions>]
+  >({
+    key: ({ request, context }) =>
+      [Context.get(context, WikimediaClient), request.host, request.retry] as const,
+    resolver: (entries, [client, host, retry]) =>
+      fetchArticles(
+        client,
+        host,
+        query,
+        Arr.dedupe(Arr.map(entries, (entry) => entry.request.title)),
+        retry,
+      ).pipe(
+        Effect.exit,
+        Effect.flatMap((exit) =>
+          Effect.forEach(
+            entries,
+            (entry) =>
+              Request.complete(
+                entry,
+                Exit.map(exit, (answers) =>
+                  Option.getOrElse(
+                    HashMap.get(answers, entry.request.title),
+                    (): ArticleResponse => ({}),
+                  ),
+                ),
+              ),
+            { concurrency: 1, discard: true },
+          ),
+        ),
+      ),
+  }).pipe(RequestResolver.batchN(query.batchSize));
+
+/** Resolves {@link getWikibaseItem} lookups. */
+const itemResolver = articleResolver({
+  params: { prop: "pageprops" },
+  batchSize: MAX_ITEM_TITLES_PER_REQUEST,
+  incomplete: () => false,
+});
+
+/** Resolves {@link getLeadExtract} lookups. */
+const leadResolver = articleResolver({
+  params: {
+    prop: "extracts|info|pageprops",
+    exintro: "1",
+    explaintext: "1",
+    exsectionformat: "plain",
+    exlimit: "max",
+    inprop: "url",
+  },
+  batchSize: MAX_LEAD_TITLES_PER_REQUEST,
+  incomplete: (page) => page.extract === undefined,
+});
+
+/**
+ * Validates `title`, then looks it up through `resolver`, batched with the
+ * lookups of the same kind running at the same time.
  */
 const queryArticle = Effect.fnUntraced(function* (
+  resolver: typeof itemResolver,
   host: string,
   title: string,
-  params: Record<string, string>,
   retry?: RetryOptions,
 ) {
   const validTitle = yield* requireTitle(title);
-  const client = yield* WikimediaClient;
-  const response = yield* client.getJson(
-    actionRequest(host, "query", {
-      titles: validTitle,
-      redirects: "1",
-      ppprop: "wikibase_item",
-      ...params,
-    }),
-    ArticleResponse,
-    retry,
+  const response = yield* Effect.request(
+    new GetArticle({ host, title: validTitle, retry: Option.fromUndefinedOr(retry) }),
+    resolver,
   );
   return { validTitle, response };
 });
@@ -524,13 +782,19 @@ export function normaliseWikibaseItem(
  * with `None` when the title names no stored page, or the page is linked to
  * no item. Fails with {@link InvalidRequest} for an invalid host or title,
  * and as {@link getPageMetadata} does otherwise.
+ *
+ * Concurrent calls for the same `host` and `retry` share one request of up
+ * to 50 titles, so running many under `Effect.forEach(…, { concurrency })`
+ * costs a request per 50 titles rather than one per title; each call still
+ * gets the page its own title resolves to. A failed request fails every
+ * lookup it carried.
  */
 export const getWikibaseItem = Effect.fn("Action.getWikibaseItem")(function* (
   host: string,
   title: string,
   retry?: RetryOptions,
 ) {
-  const { validTitle, response } = yield* queryArticle(host, title, { prop: "pageprops" }, retry);
+  const { validTitle, response } = yield* queryArticle(itemResolver, host, title, retry);
   return normaliseWikibaseItem(response, validTitle);
 });
 
@@ -605,24 +869,16 @@ export function normaliseLeadExtract(
  * returns none for some pages, such as those that open with a heading).
  * Fails with {@link InvalidRequest} for an invalid host or title, and as
  * {@link getPageMetadata} does otherwise.
+ *
+ * Concurrent calls for the same `host` and `retry` share one request of up
+ * to 20 titles (TextExtracts' limit), as {@link getWikibaseItem}'s do.
  */
 export const getLeadExtract = Effect.fn("Action.getLeadExtract")(function* (
   host: string,
   title: string,
   retry?: RetryOptions,
 ) {
-  const { validTitle, response } = yield* queryArticle(
-    host,
-    title,
-    {
-      prop: "extracts|info|pageprops",
-      exintro: "1",
-      explaintext: "1",
-      exsectionformat: "plain",
-      inprop: "url",
-    },
-    retry,
-  );
+  const { validTitle, response } = yield* queryArticle(leadResolver, host, title, retry);
   return normaliseLeadExtract(response, validTitle);
 });
 
