@@ -6,6 +6,8 @@
  * @module tests/helpers/narrow
  */
 
+import * as Arr from "effect/Array";
+import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import { expect } from "vite-plus/test";
 
@@ -26,3 +28,24 @@ export const expectTagged = <A, const T extends string>(
  */
 export const expectDefined = <A>(value: A, what: string): NonNullable<A> =>
   P.isNotNullish(value) ? value : expect.unreachable(`${what} missing`);
+
+/** The element at `index` of `xs`, failing the test (naming the index) when it is out of range. */
+export const nth = <A>(xs: ReadonlyArray<A>, index: number): A =>
+  Option.getOrElse(Arr.get(xs, index), () =>
+    expect.unreachable(`no element at index ${index} (length ${xs.length})`),
+  );
+
+/**
+ * `xs`, failing the test when it has fewer than `n` elements, typed so its
+ * first `n` elements are present (for `const [first, second] = atLeast(xs, 2)`).
+ */
+export function atLeast<A>(xs: ReadonlyArray<A>, n: 1): readonly [A, ...Array<A>];
+export function atLeast<A>(xs: ReadonlyArray<A>, n: 2): readonly [A, A, ...Array<A>];
+export function atLeast<A>(xs: ReadonlyArray<A>, n: 3): readonly [A, A, A, ...Array<A>];
+export function atLeast<A>(xs: ReadonlyArray<A>, n: 4): readonly [A, A, A, A, ...Array<A>];
+export function atLeast<A>(xs: ReadonlyArray<A>, n: 5): readonly [A, A, A, A, A, ...Array<A>];
+export function atLeast<A>(xs: ReadonlyArray<A>, n: number): ReadonlyArray<A> {
+  return xs.length >= n
+    ? xs
+    : expect.unreachable(`expected at least ${n} elements, got ${xs.length}`);
+}

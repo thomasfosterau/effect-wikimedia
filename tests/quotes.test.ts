@@ -1,3 +1,4 @@
+import { nth } from "./helpers/narrow.ts";
 /**
  * The apostrophe jungle — bold/italic resolution against MediaWiki's
  * `doQuotes`. These assert the semantic {@link Formatting.mode} annotation;
@@ -19,20 +20,20 @@ function formatting(src: string): Formatting[] {
 
 describe("apostrophe run normalisation", () => {
   it("maps run lengths to italic / bold / bold-italic", () => {
-    expect(formatting("''i''")[0].mode).toBe("italic");
-    expect(formatting("'''b'''")[0].mode).toBe("bold");
-    expect(formatting("'''''bi'''''")[0].mode).toBe("bold-italic");
+    expect(nth(formatting("''i''"), 0).mode).toBe("italic");
+    expect(nth(formatting("'''b'''"), 0).mode).toBe("bold");
+    expect(nth(formatting("'''''bi'''''"), 0).mode).toBe("bold-italic");
   });
 
   it("treats a run of four as one literal apostrophe plus bold", () => {
-    const f = formatting("''''x''''")[0];
+    const f = nth(formatting("''''x''''"), 0);
     expect(f.mode).toBe("bold");
     expect(f.leadingLiterals).toBe(1);
     expect(f.marks).toBe("''''"); // literal text preserved verbatim
   });
 
   it("treats surplus over five as leading literals plus bold-italic", () => {
-    const f = formatting("'''''''x")[0]; // seven apostrophes
+    const f = nth(formatting("'''''''x"), 0); // seven apostrophes
     expect(f.mode).toBe("bold-italic");
     expect(f.leadingLiterals).toBe(2);
   });
@@ -43,8 +44,8 @@ describe("odd-bold single-letter heuristic", () => {
     // "I'''m" — MediaWiki reads the ''' as '' + a literal apostrophe, so the
     // run becomes italic (the classic apostrophe-jungle case).
     const f = formatting("I'''m sure''");
-    expect(f[0].mode).toBe("italic");
-    expect(f[0].leadingLiterals).toBe(1);
+    expect(nth(f, 0).mode).toBe("italic");
+    expect(nth(f, 0).leadingLiterals).toBe(1);
   });
 
   it("leaves an even number of bold markers as bold", () => {
@@ -55,7 +56,7 @@ describe("odd-bold single-letter heuristic", () => {
   it("resolves each line independently", () => {
     const runs = formatting("'''one line\n''second line''");
     // Line 1 has a single (odd) bold marker; line 2 is a clean italic pair.
-    expect(runs[runs.length - 1].mode).toBe("italic");
+    expect(nth(runs, runs.length - 1).mode).toBe("italic");
   });
 });
 
@@ -108,6 +109,6 @@ describe("odd-bold heuristic matches doQuotes", () => {
     // `x ''''a`: MediaWiki sees `x '` before the `'''`, a single-letter word.
     const runs = formatting("x ''''a bc'''d '''e ''f");
     expect(runs[0]).toMatchObject({ mode: "italic", leadingLiterals: 2 });
-    expect(runs[1].mode).toBe("bold");
+    expect(nth(runs, 1).mode).toBe("bold");
   });
 });

@@ -181,7 +181,7 @@ class BracketMatcher {
 
   /** Whether no run of the kind {@link closeRun} is matching is open. */
   noneOpen(): boolean {
-    return this.open[this.closing.char] <= 0;
+    return this.openCount(this.closing.char) <= 0;
   }
 
   /** Steps over a closed comment or an extension tag at `i`, recording its end. */
@@ -210,20 +210,30 @@ class BracketMatcher {
     if (this.top().char === openChar) return;
     const nearest = Arr.findLastIndex(this.stack, (piece) => piece.char === openChar);
     const dropped = this.stack.splice(Option.getOrElse(nearest, () => -1) + 1);
-    Arr.forEach(dropped, (piece) => this.open[piece.char]--);
+    Arr.forEach(dropped, (piece) => this.adjustOpen(piece.char, -1));
   }
 
+  /** The innermost open run; every caller runs while one is open. */
   private top(): Piece {
-    return this.stack[this.stack.length - 1];
+    return Arr.getUnsafe(this.stack, this.stack.length - 1);
+  }
+
+  /** How many runs opened by `char` (an ASCII code) are open. */
+  private openCount(char: number): number {
+    return this.open[char] ?? 0;
+  }
+
+  private adjustOpen(char: number, by: number): void {
+    this.open[char] = this.openCount(char) + by;
   }
 
   private push(piece: Piece): void {
     this.stack.push(piece);
-    this.open[piece.char]++;
+    this.adjustOpen(piece.char, 1);
   }
 
   private pop(): void {
     const piece = this.stack.pop();
-    if (piece) this.open[piece.char]--;
+    if (piece) this.adjustOpen(piece.char, -1);
   }
 }

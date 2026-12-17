@@ -32,6 +32,7 @@
     "types": [],
     "strict": true,
     "exactOptionalPropertyTypes": true,
+    "noUncheckedIndexedAccess": true,
     // The point of the check: type-check the published `.d.ts` files
     // themselves, not just this file's uses of them.
     "skipLibCheck": false,

@@ -204,7 +204,7 @@ function decodeEntity(raw: string): string {
     return Option.getOrElse(HashMap.get(NAMED_ENTITIES, name), () => raw);
   }
   const [, hex, dec] = numeric;
-  const code = hex === undefined ? Number.parseInt(dec, 10) : Number.parseInt(hex, 16);
+  const code = hex === undefined ? Number.parseInt(dec ?? "", 10) : Number.parseInt(hex, 16);
   return isRenderableCodePoint(code) ? String.fromCodePoint(code) : raw;
 }
 

@@ -1,3 +1,5 @@
+import { atLeast } from "./helpers/narrow.ts";
+import { nth } from "./helpers/narrow.ts";
 /**
  * The section view: the heading tree over a parsed document, its
  * MediaWiki nesting and numbering (in-table headings included), and the
@@ -42,15 +44,15 @@ function expectLossless(doc: Document): readonly Section[] {
     expect(slice(doc, s.span)).toBe(serializeNodes(ownNodes(s)));
     expect(s.fullSpan.start).toBe(s.span.start);
     Arr.forEach(s.children, (child) => {
-      expect(all[child].parent).toEqual(Option.some(s.index));
-      expect(all[child].fullSpan.end).toBeLessThanOrEqual(s.fullSpan.end);
+      expect(nth(all, child).parent).toEqual(Option.some(s.index));
+      expect(nth(all, child).fullSpan.end).toBeLessThanOrEqual(s.fullSpan.end);
     });
   });
   // The numbering counts every heading the parser built, at any depth.
   const headings = filter(doc, (node) => P.isTagged(node, "Heading"));
   expect(all.slice(1).map((s) => Option.getOrUndefined(s.heading))).toEqual(headings);
-  expect(all[0].span.start).toBe(0);
-  expect(topLevel[topLevel.length - 1].span.end).toBe(doc.source.length);
+  expect(nth(all, 0).span.start).toBe(0);
+  expect(nth(topLevel, topLevel.length - 1).span.end).toBe(doc.source.length);
   return all;
 }
 
@@ -86,14 +88,14 @@ layer(NodeServices.layer)("sections", (it) => {
     const doc = parse("Just '''prose''' and a [[link]].\n");
     const all = expectLossless(doc);
     expect(all).toHaveLength(1);
-    expect(all[0].nodes).toEqual(doc.children);
-    expect(all[0].span).toEqual({ start: 0, end: doc.source.length });
-    expect(all[0].fullSpan).toEqual(all[0].span);
+    expect(nth(all, 0).nodes).toEqual(doc.children);
+    expect(nth(all, 0).span).toEqual({ start: 0, end: doc.source.length });
+    expect(nth(all, 0).fullSpan).toEqual(nth(all, 0).span);
   });
 
   it("gives an empty lead to a page that opens on a heading", () => {
     const doc = parse("== A ==\nbody\n");
-    const [lead, a] = sections(doc);
+    const [lead, a] = atLeast(sections(doc), 2);
     expect(lead.nodes).toEqual([]);
     expect(lead.span).toEqual({ start: 0, end: 0 });
     expect(Option.getOrUndefined(a.heading)).toBe(doc.children[0]);
@@ -127,7 +129,7 @@ layer(NodeServices.layer)("sections", (it) => {
 
   it("gives fullSpan the text action=edit&section=N replaces", () => {
     const doc = parse("== A ==\na\n=== A.1 ===\nx\n== B ==\nb");
-    const [lead, a, a1, b] = expectLossless(doc);
+    const [lead, a, a1, b] = atLeast(expectLossless(doc), 4);
     expect(slice(doc, lead.fullSpan)).toBe("");
     expect(slice(doc, a.span)).toBe("== A ==\na\n");
     expect(slice(doc, a.fullSpan)).toBe("== A ==\na\n=== A.1 ===\nx\n");
@@ -137,7 +139,7 @@ layer(NodeServices.layer)("sections", (it) => {
 
   it("reads the title as trimmed plain text and keeps the heading node", () => {
     const doc = parse("== [[Ada Lovelace|Ada]] &amp; {{lang|fr|x}} '''life''' ==\n");
-    const [, s] = sections(doc);
+    const [, s] = atLeast(sections(doc), 2);
     expect(s.title).toEqual(Option.some("Ada &  life"));
     expect(Option.getOrUndefined(s.heading)).toBe(doc.children[0]);
     expect(s.level).toBe(2);
@@ -145,12 +147,12 @@ layer(NodeServices.layer)("sections", (it) => {
 
   it("passes its options to stripToText for the title", () => {
     const doc = parse("== {{lang|fr|Bonjour}} ==\n");
-    const [, s] = sections(doc, { templates: { lang: () => "Bonjour" } });
+    const [, s] = atLeast(sections(doc, { templates: { lang: () => "Bonjour" } }), 2);
     expect(s.title).toEqual(Option.some("Bonjour"));
   });
 
   it("keeps the surplus equals of an unbalanced heading in the title", () => {
-    const [, s] = sections(parse("=== Surplus ==\n"));
+    const [, s] = atLeast(sections(parse("=== Surplus ==\n")), 2);
     expect(s.level).toBe(2);
     expect(s.title).toEqual(Option.some("= Surplus"));
   });
@@ -162,7 +164,7 @@ layer(NodeServices.layer)("sections", (it) => {
 
   it("holds the document's own node objects", () => {
     const doc = parse("lead\n== A ==\nbody [[x]]\n");
-    const [lead, a] = sections(doc);
+    const [lead, a] = atLeast(sections(doc), 2);
     expect(lead.nodes[0]).toBe(doc.children[0]);
     expect(a.nodes.at(-1)).toBe(doc.children.at(-1));
   });
@@ -203,7 +205,7 @@ layer(NodeServices.layer)("sections", (it) => {
     });
 
     it("leaves the table whole in its section and points the in-table sections at it", () => {
-      const [, a, inCell, alsoInCell, b] = sections(doc);
+      const [, a, inCell, alsoInCell, b] = atLeast(sections(doc), 5);
       expect(a.nodes).toContain(table);
       expect(inCell.table).toEqual(Option.some(table));
       expect(Option.getOrUndefined(inCell.table)).toBe(table);
@@ -215,7 +217,7 @@ layer(NodeServices.layer)("sections", (it) => {
     });
 
     it("gives fullSpan MediaWiki's text-level edit range, cutting into the table", () => {
-      const [lead, a, inCell, alsoInCell, b] = sections(doc);
+      const [lead, a, inCell, alsoInCell, b] = atLeast(sections(doc), 5);
       expect(slice(doc, lead.fullSpan)).toBe("");
       expect(slice(doc, a.fullSpan)).toBe(source.slice(0, source.indexOf("== Also")));
       expect(slice(doc, inCell.fullSpan)).toBe("=== In a cell ===\nx\n|-\n|\n");
@@ -225,7 +227,7 @@ layer(NodeServices.layer)("sections", (it) => {
 
     it("finds them in nested tables and ends the lead's edit range at the first", () => {
       const nested = parse("lead\n{|\n|\n{|\n|\n== Deep ==\n|}\n|}\n");
-      const [lead, deep] = expectLossless(nested);
+      const [lead, deep] = atLeast(expectLossless(nested), 2);
       expect(deep.title).toEqual(Option.some("Deep"));
       expect(Option.getOrUndefined(deep.table)).toBe(nested.children[1]);
       expect(slice(nested, lead.span)).toBe(nested.source);

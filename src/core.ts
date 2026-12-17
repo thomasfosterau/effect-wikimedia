@@ -1271,6 +1271,7 @@ const testFetch = (
         onNone: () => notFound,
         onSome: (key) => {
           const answer = routes[key];
+          if (answer === undefined) return notFound;
           if (!Arr.isArray(answer)) return answer;
           const index = Option.getOrElse(MutableHashMap.get(answered, key), () => 0);
           MutableHashMap.set(answered, key, index + 1);
