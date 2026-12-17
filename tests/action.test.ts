@@ -13,6 +13,7 @@ import { describe, expect } from "vite-plus/test";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as R from "effect/Record";
 import * as Str from "effect/String";
 import * as TestClock from "effect/testing/TestClock";
 import { Action, Core, Wikitext } from "../src/index.ts";
@@ -916,6 +917,147 @@ describe("Action.getWikibaseItem", () => {
       Action.normaliseWikibaseItem(page({ pageprops: { wikibase_item: "Q1|Q2" } }), "X"),
     ).toEqual(Option.none());
   });
+});
+
+/** The titles a request asked for, as sent. */
+const requestedTitles = (url: string) => (new URL(url).searchParams.get("titles") ?? "").split("|");
+
+/** The fields a stubbed article page carries besides its id and title. */
+interface PageFields {
+  readonly extract?: string;
+}
+
+/**
+ * An article response for `titles` (as sent): each normalised to spaces and
+ * answered with a page carrying `fields(title)`, and `continued` when the
+ * response was cut short.
+ */
+const articlesBody = (
+  titles: readonly string[],
+  fields: (title: string) => PageFields,
+  continued = false,
+) => ({
+  ...(continued && { continue: { excontinue: 1, continue: "||" } }),
+  query: {
+    normalized: titles
+      .filter((title) => title.includes("_"))
+      .map((title) => ({ from: title, to: Str.replaceAll("_", " ")(title) })),
+    pages: R.fromEntries(
+      Arr.map(titles, (sent, index) => {
+        const title = Str.replaceAll("_", " ")(sent);
+        return [String(index + 1), { pageid: index + 1, title, ...fields(title) }] as const;
+      }),
+    ),
+  },
+});
+
+describe("Action.getWikibaseItem, concurrently", () => {
+  it.effect("sends one request and maps each title to its own page", () =>
+    Effect.gen(function* () {
+      const { urls, provideClient } = stubClient({
+        "prop=pageprops": {
+          body: {
+            query: {
+              normalized: [
+                { from: "foo", to: "Foo" },
+                { from: "Douglas_Adams", to: "Douglas Adams" },
+              ],
+              redirects: [{ from: "UK", to: "United Kingdom" }],
+              pages: {
+                "-1": { ns: 0, title: "Nowhere", missing: "" },
+                "8091": {
+                  pageid: 8091,
+                  title: "Douglas Adams",
+                  pageprops: { wikibase_item: "Q42" },
+                },
+                "31717": {
+                  pageid: 31717,
+                  title: "United Kingdom",
+                  pageprops: { wikibase_item: "Q145" },
+                },
+                "5": { pageid: 5, title: "Foo" },
+              },
+            },
+          },
+        },
+      });
+      const links = yield* Effect.forEach(
+        ["foo", "UK", "Nowhere", "Douglas Adams", "UK"],
+        (title) => Action.getWikibaseItem("en.wikipedia.org", title),
+        { concurrency: "unbounded" },
+      ).pipe(provideClient);
+
+      const uk = Option.some({
+        pageId: Option.some(31717),
+        title: "United Kingdom",
+        itemId: "Q145",
+      });
+      expect(links).toEqual([
+        Option.none(),
+        uk,
+        Option.none(),
+        Option.some({ pageId: Option.some(8091), title: "Douglas Adams", itemId: "Q42" }),
+        uk,
+      ]);
+      expect(urls).toHaveLength(1);
+      expect(requestedTitles(urls[0] ?? "")).toEqual(["foo", "UK", "Nowhere", "Douglas_Adams"]);
+    }),
+  );
+});
+
+describe("Action.getLeadExtract, concurrently", () => {
+  it.effect("sends at most 20 titles per request", () =>
+    Effect.gen(function* () {
+      const { urls, provideClient } = stubClient((request) => ({
+        body: articlesBody(requestedTitles(request.url), (title) => ({
+          extract: `About ${title}.`,
+        })),
+      }));
+      const titles = Arr.makeBy(21, (index) => `Page ${index}`);
+      const leads = yield* Effect.forEach(
+        titles,
+        (title) => Action.getLeadExtract("en.wikipedia.org", title),
+        { concurrency: "unbounded" },
+      ).pipe(provideClient);
+
+      expect(leads.map((lead) => Option.map(lead, ({ text }) => text))).toEqual(
+        titles.map((title) => Option.some(`About ${title}.`)),
+      );
+      expect(urls.map((url) => requestedTitles(url).length)).toEqual([20, 1]);
+    }),
+  );
+
+  it.effect("fetches again the pages a continued response left without an extract", () =>
+    Effect.gen(function* () {
+      const { urls, provideClient } = stubClient((request) => {
+        const titles = requestedTitles(request.url);
+        return titles.length === 3
+          ? {
+              body: articlesBody(
+                titles,
+                (title) => (title === "A" ? { extract: "About A." } : {}),
+                true,
+              ),
+            }
+          : { body: articlesBody(titles, (title) => ({ extract: `About ${title}.` })) };
+      });
+      const leads = yield* Effect.forEach(
+        ["A", "B", "C"],
+        (title) => Action.getLeadExtract("en.wikipedia.org", title),
+        { concurrency: "unbounded" },
+      ).pipe(provideClient);
+
+      expect(leads.map((lead) => Option.map(lead, ({ text }) => text))).toEqual([
+        Option.some("About A."),
+        Option.some("About B."),
+        Option.some("About C."),
+      ]);
+      expect(urls.map(requestedTitles)).toEqual([
+        ["A", "B", "C"],
+        ["B", "C"],
+      ]);
+    }),
+  );
 });
 
 describe("Action.getLeadExtract", () => {

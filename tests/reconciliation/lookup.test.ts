@@ -37,8 +37,12 @@ import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 import * as Core from "../../src/core.ts";
 import {
+  ClassHierarchyCache,
+  classHierarchyCacheLayer,
+  DEFAULT_CLASS_HIERARCHY_TTL,
   type ExternalIdentifier,
   InvalidQuery,
   type LookupError,
@@ -627,6 +631,29 @@ const precisionTimeClaim = (precision?: number) => ({
   },
 });
 
+/** `claim` with a deprecated rank. */
+const deprecated = <A extends object>(claim: A) => ({ ...claim, rank: "deprecated" });
+
+/** A `P569` time claim at day precision. */
+const dayTimeClaim = (time: string) => ({
+  mainsnak: {
+    snaktype: "value",
+    property: "P569",
+    datatype: "time",
+    datavalue: { type: "time", value: { time, precision: 11 } },
+  },
+});
+
+/** A `P18` image claim. */
+const imageClaim = (value: string) => ({
+  mainsnak: {
+    snaktype: "value",
+    property: "P18",
+    datatype: "commonsMedia",
+    datavalue: { type: "string", value },
+  },
+});
+
 layer(Layer.merge(stubLookupLayer, NodeServices.layer))("WikidataLookup.enrich", (it) => {
   it.effect("returns the item fact first, then every curated authority as an Identifier fact", () =>
     Effect.gen(function* () {
@@ -707,6 +734,39 @@ layer(Layer.merge(stubLookupLayer, NodeServices.layer))("WikidataLookup.enrich",
           precision: 11,
           calendar: "gregorian",
         },
+      ]);
+    }),
+  );
+
+  it.effect("leaves deprecated identifier, date, image and instance-of statements out", () =>
+    Effect.gen(function* () {
+      const { provideStub } = stubClient({
+        "action=wbgetentities": {
+          body: itemsBody({
+            Q42: {
+              P214: [
+                deprecated(externalIdClaim("P214", "999")),
+                externalIdClaim("P214", "113230702"),
+              ],
+              P569: [
+                deprecated(dayTimeClaim("+1950-01-01T00:00:00Z")),
+                dayTimeClaim("+1952-03-11T00:00:00Z"),
+              ],
+              P18: [deprecated(imageClaim("Wrong.jpg")), imageClaim("Right.jpg")],
+            },
+          }),
+        },
+      });
+      const facts = yield* loadFacts(provideStub, "Q42");
+
+      expect(facts.facts.filter(WikidataFact.guards.Identifier).map((f) => f.value)).toEqual([
+        "113230702",
+      ]);
+      expect(facts.facts.filter(WikidataFact.guards.Date).map((f) => f.time)).toEqual([
+        "1952-03-11T00:00:00Z",
+      ]);
+      expect(facts.facts.filter(WikidataFact.guards.Image).map((f) => f.filename)).toEqual([
+        "Right.jpg",
       ]);
     }),
   );
@@ -1042,6 +1102,21 @@ layer(stubLookupLayer)("WikidataLookup.searchByLabel instanceOf", (it) => {
     }),
   );
 
+  it.effect("leaves a deprecated P31 class out of instanceOf", () =>
+    Effect.gen(function* () {
+      const { provideStub } = stubClient({
+        "action=wbsearchentities": { body: { search: [{ id: "Q90", label: "Paris" }] } },
+        "action=wbgetentities": {
+          body: itemsBody({
+            Q90: { P31: [itemClaim("P31", "Q43229", "deprecated"), itemClaim("P31", "Q515")] },
+          }),
+        },
+      });
+      const candidates = yield* runLookup(provideStub, (lookup) => lookup.searchByLabel("Paris"));
+      expect(candidates.map((c) => c.instanceOf)).toEqual([["Q515"]]);
+    }),
+  );
+
   it.effect("makes no claims fetch when the search finds nothing", () =>
     Effect.gen(function* () {
       const { requests, provideStub } = stubClient({
@@ -1345,6 +1420,94 @@ layer(stubLookupLayer)("WikidataLookup.classify", (it) => {
       );
       expect(failure).toMatchObject({ _tag: "InvalidQuery", kind: "identifier", value: "human" });
       expect(requests).toEqual([]);
+    }),
+  );
+});
+
+layer(stubLookupLayer)("WikidataLookup.classify, concurrently", (it) => {
+  it.effect("shares each level's fetch between concurrent calls", () =>
+    Effect.gen(function* () {
+      const { requests, provideStub } = stubClient({
+        "action=wbgetentities": { body: classGraph },
+      });
+      const [first, second] = yield* runLookup(provideStub, (lookup) =>
+        Effect.all([lookup.classify("Q90", ["Q43229"]), lookup.classify("Q90", ["Q43229"])], {
+          concurrency: "unbounded",
+        }),
+      );
+      expect(first).toEqual([{ qid: "Q43229", depth: 2 }]);
+      expect(second).toEqual(first);
+      expect(requests.map((r) => r.params?.ids)).toEqual([
+        "Q90",
+        "Q515|Q484170",
+        "Q486972|Q6501447",
+      ]);
+    }),
+  );
+});
+
+layer(
+  wikidataLookupClientLayer.pipe(
+    Layer.provideMerge(classHierarchyCacheLayer()),
+    Layer.provide(stubWikimediaClient),
+  ),
+  { buildPerTest: true },
+)("WikidataLookup.classify with a ClassHierarchyCache", (it) => {
+  it.effect("fetches each class once across calls, with the same results", () =>
+    Effect.gen(function* () {
+      const { requests, provideStub } = stubClient({
+        "action=wbgetentities": { body: classGraph },
+      });
+      const classify = runLookup(provideStub, (lookup) =>
+        lookup.classify("Q90", ["Q43229", "Q2221906", "Q515"]),
+      );
+      const expected = [
+        { qid: "Q515", depth: 0 },
+        { qid: "Q43229", depth: 2 },
+        { qid: "Q2221906", depth: 2 },
+      ];
+      expect(yield* classify).toEqual(expected);
+      expect(yield* classify).toEqual(expected);
+      // The second call fetches only the item; its classes come from the cache.
+      expect(requests.map((r) => r.params?.ids)).toEqual([
+        "Q90",
+        "Q515|Q484170",
+        "Q486972|Q6501447",
+        "Q90",
+      ]);
+    }),
+  );
+
+  it.effect("fetches a class again once its entry expires", () =>
+    Effect.gen(function* () {
+      const { requests, provideStub } = stubClient({
+        "action=wbgetentities": { body: classGraph },
+      });
+      const classify = runLookup(provideStub, (lookup) => lookup.classify("Q90", ["Q486972"]));
+      yield* classify;
+      yield* TestClock.adjust(DEFAULT_CLASS_HIERARCHY_TTL);
+      yield* classify;
+      expect(requests.map((r) => r.params?.ids)).toEqual([
+        "Q90",
+        "Q515|Q484170",
+        "Q90",
+        "Q515|Q484170",
+      ]);
+    }),
+  );
+
+  it.effect("doesn't keep a failed lookup", () =>
+    Effect.gen(function* () {
+      const cache = yield* ClassHierarchyCache;
+      const failing = stubClient({
+        "action=wbgetentities": {
+          fail: new Core.RequestFailed({ reason: new Core.TransportFailure({ cause: "down" }) }),
+        },
+      });
+      yield* Effect.flip(cache.superclasses("Q515").pipe(failing.provideStub));
+      const working = stubClient({ "action=wbgetentities": { body: classGraph } });
+      expect(yield* cache.superclasses("Q515").pipe(working.provideStub)).toEqual(["Q486972"]);
+      expect(working.requests).toHaveLength(1);
     }),
   );
 });

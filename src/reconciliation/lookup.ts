@@ -34,6 +34,9 @@ import * as Action from "../action.ts";
 import * as Core from "../core.ts";
 import * as Wikidata from "../wikidata.ts";
 import * as Arr from "effect/Array";
+import * as Cache from "effect/Cache";
+import type * as Duration from "effect/Duration";
+import * as Exit from "effect/Exit";
 import * as HashMap from "effect/HashMap";
 import * as HashSet from "effect/HashSet";
 import * as Context from "effect/Context";
@@ -216,8 +219,11 @@ export class WikidataLookup extends Context.Service<
      * Find which of `classes` the item is an instance of, and how near
      * each is: walks the item's `instance of` (P31) classes, then
      * `subclass of` (P279) level by level, following preferred and normal
-     * statements only. Each level is one batched `wbgetentities` fetch
-     * (50 ids per request), not a query-service call. Returns each class
+     * statements only. Each level's classes are fetched together in
+     * batched `wbgetentities` requests (50 ids per request), not a
+     * query-service call, and concurrent `classify` calls share them; with
+     * a {@link ClassHierarchyCache} provided, a class already fetched is
+     * not fetched again. Returns each class
      * reached, at the depth it was first reached, nearest first (ties in
      * the order of `classes`); empty when none is reached or the item is
      * absent. Stops once every class is found, after `options.maxDepth`
@@ -296,6 +302,101 @@ function requireArticle(
   );
 }
 
+// ── Class hierarchy cache ─────────────────────────────────────────────
+
+/** The superclasses an item's preferred and normal `subclass of` (P279) statements name; none for an absent item. */
+function superclassesOf(item: Option.Option<Wikidata.WikidataItem>): readonly string[] {
+  return Option.match(item, {
+    onNone: () => Arr.empty<string>(),
+    onSome: (found) => itemValues(found, "P279"),
+  });
+}
+
+/**
+ * The `subclass of` (P279) superclasses of Wikidata classes, fetched once
+ * per class and shared by every `WikidataLookup.classify` call until
+ * they expire. Without it, each `classify` call fetches every class on its
+ * walk again, so classifying many records re-downloads the same upper
+ * classes each time. With it, a class's superclasses can lag a Wikidata
+ * edit by up to the cache's time to live, which is why it is opt-in:
+ * provide {@link classHierarchyCacheLayer} to the lookup layer.
+ *
+ * ```ts
+ * const lookupLayer = Reconciliation.wikidataLookupClientLayer.pipe(
+ *   Layer.provide(Reconciliation.classHierarchyCacheLayer({ timeToLive: "6 hours" })),
+ *   Layer.provide(Core.wikimediaLayer),
+ * );
+ * ```
+ *
+ * Concurrent lookups of the same class share one request, uncached classes
+ * looked up together share batched `wbgetentities` requests, and a failed
+ * lookup is not kept, so the next call tries again.
+ */
+export class ClassHierarchyCache extends Context.Service<
+  ClassHierarchyCache,
+  {
+    /**
+     * The classes the preferred and normal `subclass of` statements of
+     * class `qid` name, in claim order without repeats; empty for a class
+     * absent upstream. `qid` must already be a validated item id.
+     */
+    readonly superclasses: (qid: string) => Effect.Effect<readonly string[], Core.WikimediaError>;
+  }
+>()("effect-wikimedia/ClassHierarchyCache") {}
+
+/** How long {@link ClassHierarchyCache} keeps a class's superclasses by default. */
+export const DEFAULT_CLASS_HIERARCHY_TTL: Duration.Input = "6 hours";
+
+/** How many classes {@link ClassHierarchyCache} keeps by default. */
+export const DEFAULT_CLASS_HIERARCHY_CAPACITY = 10_000;
+
+/** Options for {@link classHierarchyCacheLayer}. */
+export interface ClassHierarchyCacheOptions {
+  /** How long a class's superclasses are kept; {@link DEFAULT_CLASS_HIERARCHY_TTL} by default. */
+  readonly timeToLive?: Duration.Input;
+  /**
+   * How many classes are kept, the least recently used dropped first;
+   * {@link DEFAULT_CLASS_HIERARCHY_CAPACITY} by default.
+   */
+  readonly capacity?: number;
+  /** The retry policy for each lookup; the `Core.RetryPolicy` in context by default. */
+  readonly retry?: Core.RetryOptions;
+}
+
+/**
+ * Makes a {@link ClassHierarchyCache} over the `Core.WikimediaClient` in
+ * context, with a cache of its own. Most programs provide
+ * {@link classHierarchyCacheLayer} instead.
+ */
+export const makeClassHierarchyCache = Effect.fnUntraced(function* (
+  options: ClassHierarchyCacheOptions = {},
+) {
+  const client = yield* Core.WikimediaClient;
+  const timeToLive = options.timeToLive ?? DEFAULT_CLASS_HIERARCHY_TTL;
+  const cache = yield* Cache.makeWith(
+    (qid: string) =>
+      Wikidata.getEntity(WIKIDATA_HOST, qid, { props: ["claims"] }, options.retry).pipe(
+        Effect.map(superclassesOf),
+        Effect.provideService(Core.WikimediaClient, client),
+      ),
+    {
+      capacity: options.capacity ?? DEFAULT_CLASS_HIERARCHY_CAPACITY,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? timeToLive : 0),
+    },
+  );
+  return ClassHierarchyCache.of({ superclasses: (qid) => Cache.get(cache, qid) });
+});
+
+/**
+ * Provides a {@link ClassHierarchyCache} over the `Core.WikimediaClient` in
+ * context. Each build of the layer has its own cache, so build it once (as
+ * `Effect.provide` at the program's entry point does) to share the cache.
+ */
+export const classHierarchyCacheLayer = (
+  options: ClassHierarchyCacheOptions = {},
+): Layer.Layer<ClassHierarchyCache, never, Core.WikimediaClient> =>
+  Layer.effect(ClassHierarchyCache)(makeClassHierarchyCache(options));
+
 // ── Service implementation ────────────────────────────────────────────
 
 /**
@@ -311,6 +412,7 @@ const makeWikidataLookup = Effect.fnUntraced(function* () {
   // method below is `R = never`, matching the `WikidataLookup` contract —
   // callers depend on the service, not on effect-wikimedia's context.
   const client = yield* Core.WikimediaClient;
+  const classCache = yield* Effect.serviceOption(ClassHierarchyCache);
 
   /** Runs an effect-wikimedia call against the resolved client, mapping its error channel onto {@link LookupFailed}. */
   const run = <A>(
@@ -390,10 +492,6 @@ const makeWikidataLookup = Effect.fnUntraced(function* () {
     );
   });
 
-  /** Fetches the items `ids` (validated QIDs) with the `props` facets. */
-  const fetchItems = (ids: readonly string[], props: readonly string[]) =>
-    run(Wikidata.getEntities(WIKIDATA_HOST, ids, { props }));
-
   /**
    * Fetches the item `id` (a validated QID) with the `props` facets. Concurrent
    * calls with the same facets share one batched `wbgetentities` request.
@@ -406,6 +504,17 @@ const makeWikidataLookup = Effect.fnUntraced(function* () {
         languages === undefined ? { props } : { props, languages },
       ),
     );
+
+  /**
+   * The superclasses of class `id` (a validated QID): from the
+   * {@link ClassHierarchyCache} when one was provided, otherwise from a
+   * claims fetch that concurrent calls share.
+   */
+  const superclasses = (id: string): Effect.Effect<readonly string[], LookupFailed> =>
+    Option.match(classCache, {
+      onNone: () => Effect.map(fetchItem(id, ["claims"]), superclassesOf),
+      onSome: (cache) => run(cache.superclasses(id)),
+    });
 
   const enrich = Effect.fn("WikidataLookup.enrich")(function* (
     qid: string,
@@ -476,23 +585,18 @@ const makeWikidataLookup = Effect.fnUntraced(function* () {
       ) {
         return Effect.succeed(matched);
       }
-      return Effect.flatMap(fetchItems(frontier, ["claims"]), (level) => {
-        const next = Arr.take(
-          Arr.filter(
-            Arr.dedupe(
-              Arr.flatMap(frontier, (cls) =>
-                Option.match(R.get(level, cls), {
-                  onNone: () => Arr.empty<string>(),
-                  onSome: (item) => itemValues(item, "P279"),
-                }),
-              ),
-            ),
-            (cls) => !HashSet.has(visited, cls),
-          ),
-          MAX_CLASSES_PER_LEVEL,
-        );
-        return walk(next, HashSet.union(visited, HashSet.fromIterable(next)), depth + 1, matched);
-      });
+      // One lookup per class, run together so that the uncached ones share
+      // batched `wbgetentities` requests.
+      return Effect.flatMap(
+        Effect.forEach(frontier, superclasses, { concurrency: "unbounded" }),
+        (level) => {
+          const next = Arr.take(
+            Arr.filter(Arr.dedupe(Arr.flatten(level)), (cls) => !HashSet.has(visited, cls)),
+            MAX_CLASSES_PER_LEVEL,
+          );
+          return walk(next, HashSet.union(visited, HashSet.fromIterable(next)), depth + 1, matched);
+        },
+      );
     };
 
     const found = yield* walk(
@@ -546,7 +650,8 @@ const makeWikidataLookup = Effect.fnUntraced(function* () {
 
 /**
  * {@link WikidataLookup} layer over whatever `Core.WikimediaClient` is in
- * context. The production graph supplies {@link Core.wikimediaLayer} (see
+ * context, using the {@link ClassHierarchyCache} in context, if any, for
+ * `classify`. The production graph supplies {@link Core.wikimediaLayer} (see
  * {@link wikidataLookupLayer}); a test supplies a stub `Core.WikimediaClient`
  * directly under the same slot (see `tests/reconciliation/lookup.test.ts` —
  * stubbing at this layer rather than at `FetchHttpClient` keeps that suite

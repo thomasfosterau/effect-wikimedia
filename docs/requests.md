@@ -40,6 +40,10 @@ Each attempt runs in a `WikimediaClient.attempt` span annotated with the host, p
 
 Wikimedia's [API etiquette](https://www.mediawiki.org/wiki/API:Etiquette#Request_limit) asks clients to make requests in series rather than in parallel where they can. `Core.WikimediaClient` lets at most `Core.MaxConcurrentRequests` attempts (2 by default) be in flight to any one host at once, however many fibers your program fans out: a call over the limit waits for a free slot. Each host has its own limit, so calls to `en.wikipedia.org` don't wait on calls to `www.wikidata.org`. A request waiting out a `Retry-After` gives up its slot until it tries again, and time spent waiting for a slot doesn't count towards `Core.RequestTimeout`.
 
+A rate-limit or `maxlag` answer pauses the whole host, not just the request that received it: until its `Retry-After` has passed, every request to that host waits before it is sent, whichever fiber it comes from. A request whose `maxDelaySeconds` is shorter than the pause left fails with `Core.RateLimited` at once, unsent. Other hosts carry on.
+
+Some lookups batch themselves: concurrent `Wikidata.getEntity` calls share `wbgetentities` requests of up to 50 ids, concurrent `Action.getWikibaseItem` calls share requests of up to 50 titles, and concurrent `Action.getLeadExtract` calls share requests of up to 20. Run them under `Effect.forEach(…, { concurrency })` to get the batching.
+
 The client reads the limit once, when its layer is built, and each build has its own slots: build the layer once and share it. Lower the limit (raising it past the default isn't recommended) by providing the reference to the layer:
 
 ```ts
