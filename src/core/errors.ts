@@ -187,5 +187,25 @@ export class RateLimited extends Schema.TaggedError<
   retryAfterSeconds: Schema.Finite,
 }) {}
 
+/**
+ * An authenticated request ({@link WikimediaRequest.auth} `"user"`) could not
+ * be made as the user. Never carries a token, in its fields or its message.
+ */
+export class AuthFailed extends Schema.TaggedError<AuthFailed, { readonly brand: unique symbol }>()(
+  "AuthFailed",
+  {
+    /**
+     * `"noCredentials"`: no {@link WikimediaAuth} in context. `"rejected"`: the
+     * wiki refused the token (HTTP `401`, or an Action API `assert…failed`,
+     * `notloggedin` or `mwoauth-invalid-authorization…` error) even after one
+     * refresh. `"refreshFailed"`: getting a new access token failed, or no
+     * refresh token is configured.
+     */
+    reason: Schema.Literals(["noCredentials", "rejected", "refreshFailed"]),
+    /** What went wrong, for logs: an HTTP status, an API error code or a failure's tag. */
+    detail: Schema.String,
+  },
+) {}
+
 /** The typed error channel every {@link WikimediaClient} method fails on. */
-export type WikimediaError = InvalidRequest | RequestFailed | RateLimited;
+export type WikimediaError = InvalidRequest | RequestFailed | RateLimited | AuthFailed;

@@ -120,6 +120,12 @@ const stubWikimediaClient = Layer.succeed(Core.WikimediaClient, {
         reason: new Core.TransportFailure({ cause: "getText not stubbed" }),
       }),
     ),
+  postForm: () =>
+    Effect.fail(
+      new Core.RequestFailed({
+        reason: new Core.TransportFailure({ cause: "postForm not stubbed" }),
+      }),
+    ),
 });
 
 /** The real `WikidataLookup` over {@link stubWikimediaClient}, shared by each block below. */

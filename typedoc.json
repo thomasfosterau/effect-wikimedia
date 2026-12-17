@@ -39,6 +39,8 @@
     "Core.RequestFailed.__type.brand",
     "Core.RateLimited.brand",
     "Core.RateLimited.__type.brand",
+    "Core.AuthFailed.brand",
+    "Core.AuthFailed.__type.brand",
     "Core.HttpStatusFailure.brand",
     "Core.HttpStatusFailure.__type.brand",
     "Core.TransportFailure.brand",

@@ -276,6 +276,8 @@ function toLookupFailed(error: Core.WikimediaError): LookupFailed {
       new LookupFailed({
         description: `wikidata rate-limited the request (retry after ${retryAfterSeconds}s)`,
       }),
+    AuthFailed: ({ detail }) =>
+      new LookupFailed({ description: `unexpected authentication failure (${detail})` }),
     InvalidRequest: ({ kind, value }) =>
       new LookupFailed({
         description: `unexpected invalid request building the wikidata query (${kind}: ${value})`,

@@ -40,6 +40,7 @@
 export { DEFAULT_MAXLAG_SECONDS, USER_AGENT, UserAgent, userAgentFromConfig } from "./identity.ts";
 export {
   ApiErrorFailure,
+  AuthFailed,
   DecodeFailure,
   HttpStatusFailure,
   InvalidRequest,
@@ -80,6 +81,9 @@ export {
   withMaxlagRetry,
 } from "./retry.ts";
 export {
+  type AuthOptions,
+  type OAuth2Options,
+  WikimediaAuth,
   WikimediaClient,
   wikimediaClientLayer,
   wikimediaLayer,
