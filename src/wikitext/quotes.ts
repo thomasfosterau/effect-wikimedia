@@ -71,7 +71,7 @@ export function resolveQuotes(nodes: Node[], src: string): Node[] {
   let next = 0;
   return nodes.map((n) => {
     if (!isFormatting(n)) return n;
-    const r = resolved[next++];
+    const r = Arr.getUnsafe(resolved, next++);
     return { ...n, mode: modeOf(r.markupLen), leadingLiterals: r.lead };
   });
 }
@@ -128,10 +128,10 @@ function precedingText(
   i: number,
   src: string,
 ): string {
-  const start = tokens[i].span.start;
+  const start = Arr.getUnsafe(tokens, i).span.start;
   const prev = tokens[i - 1];
   const from = prev === undefined ? src.lastIndexOf("\n", start - 1) + 1 : prev.span.end;
-  return src.slice(from, start) + "'".repeat(norm[i].lead);
+  return src.slice(from, start) + "'".repeat(Arr.getUnsafe(norm, i).lead);
 }
 
 // MediaWiki's per-line doQuotes resolution (run normalisation + odd-bold heuristic).
@@ -143,7 +143,7 @@ function resolveLine(tokens: readonly Formatting[], src: string): Normalised[] {
   if (numBold % 2 === 0 || numItalics % 2 === 0) return norm;
   // Reinterpret one `'''` as a literal apostrophe + `''`.
   const kinds = tokens.map((_, i) =>
-    norm[i].markupLen === 3
+    Arr.getUnsafe(norm, i).markupLen === 3
       ? Option.some(precedingKind(precedingText(tokens, norm, i, src)))
       : Option.none(),
   );

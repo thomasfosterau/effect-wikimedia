@@ -221,14 +221,14 @@ const memoKey = (state: State, pos: number, kind: OpenKind): number =>
 /** Whether `kind` already failed at `pos` under the current region end. */
 function hasFailed(state: State, s: SessionState, pos: number, kind: OpenKind): boolean {
   return (
-    (s.failedKinds[pos] & (1 << kind)) !== 0 &&
+    ((s.failedKinds[pos] ?? 0) & (1 << kind)) !== 0 &&
     MutableHashSet.has(s.failed, memoKey(state, pos, kind))
   );
 }
 
 /** Records that `kind` failed at `pos` under the current region end. */
 function addFailed(state: State, s: SessionState, pos: number, kind: OpenKind): void {
-  s.failedKinds[pos] |= 1 << kind;
+  s.failedKinds[pos] = (s.failedKinds[pos] ?? 0) | (1 << kind);
   MutableHashSet.add(s.failed, memoKey(state, pos, kind));
 }
 
@@ -526,7 +526,7 @@ const stopAt = (...delimiters: readonly string[]): Stop => ({
   id: stops++,
   dooms: true,
   delimiters,
-  first: asciiTable(delimiters.map((d) => d[0])),
+  first: asciiTable(delimiters.map((d) => d.charAt(0))),
   parser: Parser.alt(...delimiters.map((d) => literal(d))),
 });
 /** No stop: the fragment runs to the region end (a document, a heading title, a table cell). */
@@ -755,7 +755,7 @@ function skipNested(state: State, at: number): number {
   if (c !== 0x7b && c !== 0x5b && c !== 0x3c) return at + 1; // only `{`, `[` and `<` open one
   const s = session(state);
   const ends = Option.isSome(s.nestedEnds) ? s.nestedEnds.value : buildNestedEnds(state, s);
-  const end = ends[at];
+  const end = ends[at] ?? at;
   return end > at && end <= state.end ? end : at + 1;
 }
 
@@ -1089,7 +1089,7 @@ const addTableItem: (item: TableItem) => (body: TableBodyBuilder) => void =
         (body: TableBodyBuilder) => {
           // A caption line ends the row it interrupts; its pieces
           // all precede the next row.
-          flushRow(body, captions[0].span.start);
+          flushRow(body, Arr.getUnsafe(captions, 0).span.start);
           const row = body.rows.length;
           body.captions.push(...captions.map((caption) => ({ ...caption, row })));
         },
@@ -1098,7 +1098,7 @@ const addTableItem: (item: TableItem) => (body: TableBodyBuilder) => void =
         (body: TableBodyBuilder) => {
           const row = Option.isSome(body.row)
             ? body.row.value
-            : { start: cells[0].span.start, open: Option.none<string>(), cells: [] };
+            : { start: Arr.getUnsafe(cells, 0).span.start, open: Option.none<string>(), cells: [] };
           body.row = Option.some(row);
           row.cells.push(...cells);
         },
@@ -1521,7 +1521,8 @@ const heading: WikiParser<Heading> = Parser.preceded(
     const line = restOfLine.step(state);
     const m = line === Input.Fail ? null : HEADING_LINE.exec(line);
     if (m === null) return state.backtrack("Verify", [], start);
-    const [, left, titleText, right, trailing] = m;
+    // Every group takes part in a match, so the defaults never apply.
+    const [, left = "", titleText = "", right = "", trailing = ""] = m;
     const titleTextStart = start + left.length;
     // The title is parsed over its bounded region, so nested constructs
     // cannot reach past the closing equals run.

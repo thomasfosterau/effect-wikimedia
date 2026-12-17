@@ -157,7 +157,7 @@ function nest(openings: readonly Opening[]): Nesting {
     if (index === 0) return;
     const level = levelOf(opening);
     const kept = Option.getOrElse(
-      Arr.findLastIndex(open, (at) => levelOf(openings[at]) < level),
+      Arr.findLastIndex(open, (at) => levelOf(Arr.getUnsafe(openings, at)) < level),
       () => -1,
     );
     Arr.forEach(open.splice(kept + 1), (closed) => {
@@ -165,7 +165,7 @@ function nest(openings: readonly Opening[]): Nesting {
     });
     const parent = Arr.last(open);
     parents[index] = parent;
-    if (Option.isSome(parent)) children[parent.value].push(index);
+    if (Option.isSome(parent)) Arr.getUnsafe(children, parent.value).push(index);
     open.push(index);
   });
   return { parents, children, closers };
@@ -217,7 +217,10 @@ export function sections(doc: Document, options?: StripToTextOptions): readonly 
   const startOf = (opening: Opening): number =>
     Option.match(opening.heading, { onNone: () => doc.span.start, onSome: (h) => h.span.start });
   const fullEnd = (closer: Option.Option<number>): number =>
-    Option.match(closer, { onNone: () => doc.span.end, onSome: (at) => startOf(openings[at]) });
+    Option.match(closer, {
+      onNone: () => doc.span.end,
+      onSome: (at) => startOf(Arr.getUnsafe(openings, at)),
+    });
   // A top-level section's own range runs to the next top-level heading; an
   // in-table section's is its heading's.
   const ownEnd = (opening: Opening, index: number): number =>
@@ -225,7 +228,11 @@ export function sections(doc: Document, options?: StripToTextOptions): readonly 
       Option.flatMap(opening.table, () => opening.heading),
       {
         onSome: (heading) => heading.span.end,
-        onNone: () => (ends[index] < nodes.length ? nodes[ends[index]].span.start : doc.span.end),
+        onNone: () =>
+          Option.match(Arr.get(nodes, Arr.getUnsafe(ends, index)), {
+            onNone: () => doc.span.end,
+            onSome: (node) => node.span.start,
+          }),
       },
     );
   // The lead's edit range runs to the first heading of any level.
@@ -238,12 +245,12 @@ export function sections(doc: Document, options?: StripToTextOptions): readonly 
       heading,
       level: levelOf(opening),
       title: Option.map(heading, (h) => titleOf(h, options)),
-      parent: parents[index],
-      children: children[index],
+      parent: Arr.getUnsafe(parents, index),
+      children: Arr.getUnsafe(children, index),
       table,
-      nodes: Option.isSome(table) ? [] : nodes.slice(opening.at + 1, ends[index]),
+      nodes: Option.isSome(table) ? [] : nodes.slice(opening.at + 1, Arr.getUnsafe(ends, index)),
       span: { start, end: ownEnd(opening, index) },
-      fullSpan: { start, end: fullEnd(index === 0 ? leadCloser : closers[index]) },
+      fullSpan: { start, end: fullEnd(index === 0 ? leadCloser : Arr.getUnsafe(closers, index)) },
     };
   });
 }

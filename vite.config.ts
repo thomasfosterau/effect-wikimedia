@@ -153,6 +153,8 @@ export default defineConfig({
       perf: "error",
     },
     rules: {
+      // With noUncheckedIndexedAccess on, a `!` would silence what it checks.
+      "typescript/no-non-null-assertion": "error",
       "effect/casting-awareness": "error",
       "effect/prefer-option-over-null": "error",
       "effect/no-unknown-parameters": "error",

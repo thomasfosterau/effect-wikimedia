@@ -304,7 +304,10 @@ layer(NodeServices.layer)("Wikidata.getEntities — recorded fixture round-trip"
   it.effect("decodes a wikibase-entityid main snak with rank, qualifiers, and references", () =>
     Effect.gen(function* () {
       const { provideClient } = yield* loadFixtureStub();
-      const { Q42 } = yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideClient);
+      const Q42 = expectDefined(
+        (yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideClient)).Q42,
+        "Q42",
+      );
       const statement = Q42?.claims.P31?.[0];
       expect(statement?.rank).toBe("preferred");
       const value = claimValue(Q42, "P31", "wikibase-entityid");
@@ -321,7 +324,10 @@ layer(NodeServices.layer)("Wikidata.getEntities — recorded fixture round-trip"
   it.effect("decodes a time value with precision and calendar model", () =>
     Effect.gen(function* () {
       const { provideClient } = yield* loadFixtureStub();
-      const { Q42 } = yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideClient);
+      const Q42 = expectDefined(
+        (yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideClient)).Q42,
+        "Q42",
+      );
       const time = claimValue(Q42, "P569", "time");
       expect(time.time).toBe("+1952-03-11T00:00:00Z");
       expect(time.precision).toEqual(Option.some(11));
@@ -332,7 +338,10 @@ layer(NodeServices.layer)("Wikidata.getEntities — recorded fixture round-trip"
   it.effect("decodes a globecoordinate value", () =>
     Effect.gen(function* () {
       const { provideClient } = yield* loadFixtureStub();
-      const { Q42 } = yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideClient);
+      const Q42 = expectDefined(
+        (yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideClient)).Q42,
+        "Q42",
+      );
       const coord = claimValue(Q42, "P625", "globecoordinate");
       expect(Option.getOrNull(coord.latitude)).toBeCloseTo(52.2053);
       expect(Option.getOrNull(coord.longitude)).toBeCloseTo(0.1218);
@@ -344,7 +353,10 @@ layer(NodeServices.layer)("Wikidata.getEntities — recorded fixture round-trip"
   it.effect("decodes a quantity value with unit and bounds (raw decimal strings)", () =>
     Effect.gen(function* () {
       const { provideClient } = yield* loadFixtureStub();
-      const { Q42 } = yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideClient);
+      const Q42 = expectDefined(
+        (yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideClient)).Q42,
+        "Q42",
+      );
       const quantity = claimValue(Q42, "P2048", "quantity");
       expect(quantity.amount).toBe("+1.96");
       expect(quantity.unit).toEqual(Option.some("http://www.wikidata.org/entity/Q11573"));
@@ -356,7 +368,10 @@ layer(NodeServices.layer)("Wikidata.getEntities — recorded fixture round-trip"
   it.effect("decodes a monolingualtext value", () =>
     Effect.gen(function* () {
       const { provideClient } = yield* loadFixtureStub();
-      const { Q42 } = yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideClient);
+      const Q42 = expectDefined(
+        (yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideClient)).Q42,
+        "Q42",
+      );
       const text = claimValue(Q42, "P1813", "monolingualtext");
       expect(text.text).toBe("Douglas Adams");
       expect(text.language).toEqual(Option.some("en"));
@@ -366,7 +381,10 @@ layer(NodeServices.layer)("Wikidata.getEntities — recorded fixture round-trip"
   it.effect("splits a string datavalue by datatype: external-id vs plain string", () =>
     Effect.gen(function* () {
       const { provideClient } = yield* loadFixtureStub();
-      const { Q42 } = yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideClient);
+      const Q42 = expectDefined(
+        (yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideClient)).Q42,
+        "Q42",
+      );
       // P214 (VIAF) has datatype external-id → external-id member.
       expect(claimValue(Q42, "P214", "external-id").value).toBe("113230702");
       // P18 (image, commonsMedia) and P856 (url) are plain string members.
@@ -378,7 +396,10 @@ layer(NodeServices.layer)("Wikidata.getEntities — recorded fixture round-trip"
   it.effect("decodes somevalue and novalue snaks", () =>
     Effect.gen(function* () {
       const { provideClient } = yield* loadFixtureStub();
-      const { Q42 } = yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideClient);
+      const Q42 = expectDefined(
+        (yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideClient)).Q42,
+        "Q42",
+      );
       expect(Q42?.claims.P1477?.[0]?.mainsnak).toMatchObject({ _tag: "somevalue" });
       expect(Q42?.claims.P40?.[0]?.mainsnak).toMatchObject({ _tag: "novalue" });
     }),
@@ -387,7 +408,10 @@ layer(NodeServices.layer)("Wikidata.getEntities — recorded fixture round-trip"
   it.effect("degrades an unknown datatype to a typed Unknown member (never a decode failure)", () =>
     Effect.gen(function* () {
       const { provideClient } = yield* loadFixtureStub();
-      const { Q42 } = yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideClient);
+      const Q42 = expectDefined(
+        (yield* Wikidata.getEntities("www.wikidata.org", ["Q42"]).pipe(provideClient)).Q42,
+        "Q42",
+      );
       const unknown = claimValue(Q42, "P9999", "unknown");
       expect(unknown.type).toEqual(Option.some("future-datatype-not-yet-modelled"));
       // The raw payload is preserved for inspection.

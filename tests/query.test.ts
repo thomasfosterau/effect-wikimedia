@@ -1,3 +1,5 @@
+import { atLeast } from "./helpers/narrow.ts";
+import { nth } from "./helpers/narrow.ts";
 /**
  * Query / manipulation surface: template extraction (name + params against a
  * real infobox), node filters, and strip-to-plain-text.
@@ -48,13 +50,13 @@ layer(NodeServices.layer)("template extraction against a real infobox", (it) => 
     Effect.gen(function* () {
       const boxes = findTemplates(yield* doc, "infobox person");
       expect(boxes).toHaveLength(1);
-      expect(templateName(boxes[0])).toBe("Infobox person");
+      expect(templateName(nth(boxes, 0))).toBe("Infobox person");
     }),
   );
 
   it.effect("extracts named parameter values", () =>
     Effect.gen(function* () {
-      const box = findTemplates(yield* doc, "Infobox person")[0];
+      const box = nth(findTemplates(yield* doc, "Infobox person"), 0);
       expect(getParam(box, "name")).toEqual(Option.some("Ada Lovelace"));
       expect(getParam(box, "birth_name")).toEqual(Option.some("Augusta Ada Byron"));
       expect(getParam(box, "nationality")).toEqual(Option.some("British"));
@@ -63,7 +65,7 @@ layer(NodeServices.layer)("template extraction against a real infobox", (it) => 
 
   it.effect("keeps nested-template values as their raw wikitext", () =>
     Effect.gen(function* () {
-      const box = findTemplates(yield* doc, "Infobox person")[0];
+      const box = nth(findTemplates(yield* doc, "Infobox person"), 0);
       expect(getParam(box, "birth_date")).toEqual(Option.some("{{birth date|1815|12|10|df=y}}"));
     }),
   );
@@ -78,7 +80,7 @@ layer(NodeServices.layer)("template extraction against a real infobox", (it) => 
 
   it("reads positional parameters by 1-based index", () => {
     const t = parse("{{convert|10|km|mi}}");
-    const conv = findTemplates(t, "convert")[0];
+    const conv = nth(findTemplates(t, "convert"), 0);
     expect(getParam(conv, 1)).toEqual(Option.some("10"));
     expect(getParam(conv, 2)).toEqual(Option.some("km"));
     expect(getParam(conv, 3)).toEqual(Option.some("mi"));
@@ -86,11 +88,11 @@ layer(NodeServices.layer)("template extraction against a real infobox", (it) => 
 
   it("lets an explicit numbered param override the positional slot", () => {
     const t = parse("{{t|first|1=override}}");
-    expect(getParam(findTemplates(t, "t")[0], 1)).toEqual(Option.some("override"));
+    expect(getParam(nth(findTemplates(t, "t"), 0), 1)).toEqual(Option.some("override"));
   });
 
   it("returns the effective parameters as a HashMap, later duplicates winning", () => {
-    const params = templateParams(findTemplates(parse("{{t| a |x=1|b|x= 2 }}"), "t")[0]);
+    const params = templateParams(nth(findTemplates(parse("{{t| a |x=1|b|x= 2 }}"), "t"), 0));
     expect(HashMap.isHashMap(params)).toBe(true);
     expect(Arr.sort(HashMap.toEntries(params), Order.Tuple([Order.String, Order.String]))).toEqual([
       ["1", "a"],
@@ -289,7 +291,7 @@ describe("strip to plain text: template renderers", () => {
 
   it("applies to a single node and a bare fragment", () => {
     const doc = parse("{{nowrap|z}}");
-    expect(stripToText(doc.children[0], { templates: basicTemplateRenderers })).toBe("z");
+    expect(stripToText(nth(doc.children, 0), { templates: basicTemplateRenderers })).toBe("z");
     expect(stripToText(doc.children, { templates: basicTemplateRenderers })).toBe("z");
   });
 });
@@ -362,7 +364,7 @@ describe("strip to plain text: file, category and interlanguage links", () => {
   });
 
   it("strips a single node with the supplied prefixes", () => {
-    const [link] = parse("[[Datei:x.png|mini|Unterschrift]]").children;
+    const [link] = atLeast(parse("[[Datei:x.png|mini|Unterschrift]]").children, 1);
     expect(stripToText(link, { hiddenLinkPrefixes: ["Datei"] })).toBe("");
     expect(stripToText(link)).toBe("mini|Unterschrift");
   });

@@ -1,3 +1,4 @@
+import { nth } from "./helpers/narrow.ts";
 /**
  * Unit tests for the Action surface (`src/action.ts`): wikitext fetch, page
  * metadata, search, and `parse` (sections/links/categories/templates). The
@@ -583,7 +584,7 @@ describe("Action.getRedirectAliases", () => {
       });
       const aliases = yield* Action.getRedirectAliases("de.wikipedia.org").pipe(provideClient);
       expect(aliases).toEqual(["#WEITERLEITUNG", "#REDIRECT"]);
-      const url = new URL(urls[0]);
+      const url = new URL(nth(urls, 0));
       expect(url.host).toBe("de.wikipedia.org");
       expect(url.searchParams.get("meta")).toBe("siteinfo");
       expect(url.searchParams.get("siprop")).toBe("magicwords");
@@ -711,7 +712,7 @@ describe("Action.getHiddenLinkPrefixes", () => {
           "simple",
           "extra",
         ]);
-        const url = new URL(urls[0]);
+        const url = new URL(nth(urls, 0));
         expect(url.host).toBe("de.wikipedia.org");
         expect(url.searchParams.get("siprop")).toBe("namespaces|namespacealiases|interwikimap");
       }),
