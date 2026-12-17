@@ -1,5 +1,26 @@
 # @thomasfosterau/effect-wikimedia
 
+## 0.13.0
+
+### Minor Changes
+
+- a09f1f2: Action API error bodies other than `maxlag` no longer decode as empty results. An `{ "error": { "code": … } }` body with code `ratelimited` now fails as `Core.RateLimited` and is retried like `maxlag`; any other code fails as `Core.RequestFailed` with the new `Core.ApiErrorFailure` reason, carrying the `code` and the trimmed `info` (an `Option`). Before, an upstream error such as `readapidenied`, `badvalue` or `internal_api_error_DBQueryError` read as "not found": `None`, an empty list or an empty record.
+
+  Functions keep `None` where their endpoint uses an error code to mean "absent": `Action.parsePage` and `Action.getPageMetadata` on `missingtitle` / `invalidtitle`, and `Wikidata.getEntity` / `Wikidata.getEntities` on `no-such-entity` (a batch rejected that way is sent again one id at a time, so the other ids still resolve). `Core.absentOnApiError(codes)` applies the same rule to your own `WikimediaClient.getJson` calls.
+
+  Migrating: code that relied on these functions succeeding on an upstream error now sees a failure. Handle it with `Effect.catchReason("RequestFailed", "ApiErrorFailure", (reason) => …)` and branch on `reason.code`. A `Match.tagsExhaustive` over `Core.RequestFailedReason` needs an `ApiErrorFailure` case.
+
+- 5c0dcbf: Reconciliation and request-etiquette fixes:
+
+  - `Reconciliation`: deprecated statements no longer become facts. `enrich` leaves deprecated identifier, date and image statements out, and candidates' `instanceOf` leaves deprecated `instance of` (P31) statements out, as `facts` and `classify` already did.
+  - `Reconciliation.ClassHierarchyCache` (new, opt-in): provide `Reconciliation.classHierarchyCacheLayer({ timeToLive })` to the lookup layer and `classify` fetches each class's superclasses once per time to live, rather than on every call. Its entries can lag a Wikidata edit by up to the time to live. Without it, `classify` now fetches each level through the batched `Wikidata.getEntity` resolver, so concurrent `classify` calls share their requests; results are unchanged.
+  - `Action.getWikibaseItem` and `Action.getLeadExtract` batch concurrent calls for the same host into one request of up to 50 and 20 titles, mapping each title back through MediaWiki's normalisation, variant conversion and redirects; `Reconciliation`'s `resolveArticle` and `leadSummary` batch with them. A lone call sends the same request as before, plus `exlimit=max` for a lead. `Action.ArticleResponse` gains the optional `normalized`, `converted`, `redirects` and `continue` fields.
+  - `Core.WikimediaClient`: a `429`, `503` or `maxlag` answer now pauses its whole host until the `Retry-After` has passed, so other requests to that host wait instead of being sent into the same limit. A request whose `maxDelaySeconds` is shorter than the pause left fails with `RateLimited` without being sent. A client shared between tests keeps a pause across them, so build it per test where a test answers with a rate limit.
+
+### Patch Changes
+
+- a09f1f2: API drift is now visible. The `warnings` block of an Action API response (MediaWiki's deprecation notices among them) is logged at `Warning` level, once per host, module and text for each client, and annotates the attempt's span as `wikimedia.warnings`. A response leaf `Core.lenient` drops is logged at `Debug` level and counted in the new `Core.lenientDrops` metric (`wikimedia_lenient_drops`).
+
 ## 0.12.1
 
 ### Patch Changes
