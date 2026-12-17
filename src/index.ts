@@ -47,12 +47,12 @@
  * @module index
  */
 
-export * as Action from "./action.ts";
+export * as Action from "./action/index.ts";
 export * as Commons from "./commons.ts";
-export * as Core from "./core.ts";
+export * as Core from "./core/index.ts";
 export * as Dumps from "./dumps/index.ts";
 export * as Reconciliation from "./reconciliation/index.ts";
 export * as Rest from "./rest.ts";
 export * as Sparql from "./sparql.ts";
-export * as Wikidata from "./wikidata.ts";
+export * as Wikidata from "./wikidata/index.ts";
 export * as Wikitext from "./wikitext/index.ts";

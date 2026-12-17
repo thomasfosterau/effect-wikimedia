@@ -27,7 +27,7 @@ import {
   sanitiseText,
   toNonNegativeInt,
   WikimediaClient,
-} from "./core.ts";
+} from "./core/index.ts";
 
 // ── Page / revision metadata (JSON) ──────────────────────────────────────
 

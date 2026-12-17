@@ -19,8 +19,8 @@ import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Result from "effect/Result";
-import type * as Action from "../action.ts";
-import type * as Wikidata from "../wikidata.ts";
+import type * as Action from "../action/index.ts";
+import type * as Wikidata from "../wikidata/index.ts";
 import {
   DATE_PROPERTIES,
   DEFAULT_TERMS_LANGUAGE,

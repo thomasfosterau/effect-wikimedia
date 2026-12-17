@@ -14,7 +14,7 @@
 import * as P from "effect/Predicate";
 import * as Option from "effect/Option";
 import { describe, expect, it, vi } from "vite-plus/test";
-import * as Wikidata from "../../src/wikidata.ts";
+import * as Wikidata from "../../src/wikidata/index.ts";
 import { normaliseCommonsImage } from "../../src/reconciliation/candidate.ts";
 import { normaliseFacts } from "../../src/reconciliation/normalise.ts";
 

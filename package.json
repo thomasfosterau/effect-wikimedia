@@ -45,16 +45,16 @@
       "import": "./dist/index.js"
     },
     "./Action": {
-      "types": "./dist/action.d.ts",
-      "import": "./dist/action.js"
+      "types": "./dist/action/index.d.ts",
+      "import": "./dist/action/index.js"
     },
     "./Commons": {
       "types": "./dist/commons.d.ts",
       "import": "./dist/commons.js"
     },
     "./Core": {
-      "types": "./dist/core.d.ts",
-      "import": "./dist/core.js"
+      "types": "./dist/core/index.d.ts",
+      "import": "./dist/core/index.js"
     },
     "./Dumps": {
       "types": "./dist/dumps/index.d.ts",
@@ -73,8 +73,8 @@
       "import": "./dist/sparql.js"
     },
     "./Wikidata": {
-      "types": "./dist/wikidata.d.ts",
-      "import": "./dist/wikidata.js"
+      "types": "./dist/wikidata/index.d.ts",
+      "import": "./dist/wikidata/index.js"
     },
     "./Wikitext": {
       "types": "./dist/wikitext/index.d.ts",
