@@ -90,3 +90,16 @@ const pages = ranges.pipe(
 The records cross the thread boundary through their schemas (`Dumps.PageRevisionRecord`, `Dumps.MultistreamRange`, …), which encode an absent field as `null`, so they also suit persisting. A worker that can't read a range fails the stream with `Dumps.MultistreamRangeFailed`.
 
 `Dumps.fromFile` takes `start` / `end` for any byte range of a file, and `Dumps.fromHttpRange` takes `startByte` / `endByte` to download one range (`end` and `endByte` are exclusive, as a range's `end` is).
+
+## Wiktionary (Wiktextract)
+
+[kaikki.org](https://kaikki.org) publishes Wiktionary as [Wiktextract](https://github.com/tatuylonen/wiktextract) JSONL: one object per word, language and part of speech, with its etymology and etymology templates, senses with quotations, pronunciations, forms, related terms and translations. Download a file and read it with `Dumps.wiktextractRecords`:
+
+```ts
+const entries = Dumps.fromFile("kaikki.org-dictionary-English.jsonl").pipe(
+  Dumps.wiktextractRecords,
+  Dumps.onlyWiktextractEntries,
+);
+```
+
+Wiktextract records no page revision. To keep the revision a stored fragment came from, read the page's metadata on `en.wiktionary.org` with `Action.getPageMetadata` or `Rest.getPageMetadata`. Wiktionary's text is CC BY-SA 4.0, so keep its source and licence with anything you store from it.

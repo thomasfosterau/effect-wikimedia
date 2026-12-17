@@ -93,6 +93,23 @@ export {
   withSitelink,
 } from "./entities.ts";
 export {
+  decodeWiktextractEntry,
+  decodeWiktextractLine,
+  type EtymologyTemplate,
+  MAX_WIKTEXTRACT_LIST_ENTRIES,
+  onlyWiktextractEntries,
+  type WiktextractEntry,
+  type WiktextractExample,
+  type WiktextractForm,
+  type WiktextractHit,
+  type WiktextractRecord,
+  type WiktextractRelated,
+  type WiktextractSense,
+  type WiktextractSound,
+  type WiktextractTranslation,
+  wiktextractRecords,
+} from "./wiktextract.ts";
+export {
   classifyTag,
   Contributor,
   decodeXmlEntities,
