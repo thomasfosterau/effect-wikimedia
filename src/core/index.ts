@@ -48,6 +48,7 @@ export {
   RequestFailed,
   RequestFailedReason,
   TimeoutFailure,
+  UnsupportedFailure,
   TransportFailure,
   type WikimediaError,
 } from "./errors.ts";
