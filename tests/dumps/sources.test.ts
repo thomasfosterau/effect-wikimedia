@@ -67,6 +67,16 @@ const decodeUtf8 = (bytes: ReadonlyArray<Uint8Array>): string =>
 
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * Lets pending I/O callbacks, `error` events and promise rejections run: two
+ * turns of the event loop's check phase, which come after the poll phase
+ * and the microtask queue. A negative assertion made after this sees
+ * anything already queued, without guessing a delay.
+ */
+const drainEventLoop: Effect.Effect<void> = Effect.callback<void>((resume) => {
+  setImmediate(() => setImmediate(() => resume(Effect.void)));
+});
+
 /** A callback that does nothing, the placeholder a deferred resolver holds until it is assigned. */
 const noop = (): void => undefined;
 
@@ -132,7 +142,7 @@ const withoutUncaught = <A, E, R>(body: Effect.Effect<A, E, R>): Effect.Effect<v
   Effect.gen(function* () {
     const uncaught = collectProcessEvents("uncaughtException");
     yield* body;
-    yield* Effect.sleep("20 millis"); // let any error event surface
+    yield* drainEventLoop;
     expect(uncaught).toEqual([]);
   });
 
@@ -564,7 +574,7 @@ layer(platform, { excludeTestServices: true })("a decompressor that is not a Nod
         Stream.fail("boom").pipe(Dumps.decompressWith(fakeDuplex)),
       );
       expect(error).toMatchObject({ description: expect.stringContaining("Node stream") });
-      yield* Effect.sleep("20 millis"); // let any rejection surface
+      yield* drainEventLoop;
       expect(unhandled).toEqual([]);
     }),
   );
@@ -667,10 +677,19 @@ layer(platform, { excludeTestServices: true })(
 
 // ── Interruption teardown ────────────────────────────────────────────────
 
-/** A Node Readable that emits gzip data forever and records whether it was destroyed. */
+/**
+ * A Node Readable that emits gzip data forever, with promises that settle on
+ * its first `_read()` and once it has closed.
+ */
 class TrackedGzSource extends Readable {
   private readonly chunk = gzipSync(Buffer.from("x".repeat(1024)));
+  private onRead = noop;
+  /** Settles on the first `_read()`, once something drains the source. */
+  readonly reading = new Promise<void>((resolve) => (this.onRead = resolve));
+  /** Settles on `close`, which a destroyed Readable emits once `_destroy` has run. */
+  readonly closing = new Promise<void>((resolve) => this.once("close", () => resolve()));
   override _read(): void {
+    this.onRead();
     setTimeout(() => this.push(this.chunk), 5);
   }
 }
@@ -724,9 +743,9 @@ layer(platform, { excludeTestServices: true })("interruption teardown", (it) => 
         ),
       );
       const fiber = yield* Effect.forkDetach(program);
-      yield* Effect.sleep("120 millis");
+      expect(yield* promiseOrHung(source.reading)).toBeUndefined();
       yield* Fiber.interrupt(fiber);
-      yield* Effect.sleep("60 millis");
+      expect(yield* promiseOrHung(source.closing)).toBeUndefined();
       expect(source.destroyed).toBe(true);
     }),
   );
@@ -870,7 +889,7 @@ layer(platform, { excludeTestServices: true })("interruption teardown", (it) => 
       );
       expect(destroyed).toBe(true);
       rejectReturn(new FakeFailure({ message: "closed too late" }));
-      yield* Effect.sleep("20 millis"); // let any rejection surface
+      yield* drainEventLoop;
       expect(unhandled).toEqual([]);
     }),
   );

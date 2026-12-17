@@ -1,8 +1,8 @@
 /**
  * Performance floors for the wikitext parser, run by `vp run test:perf`
  * outside the coverage-instrumented unit suite. Each case parses the same
- * generator at `n` and `4n` and requires the time to grow about linearly
- * (≈ 4×; quadratic would be ≈ 16×), so a slow or contended runner, which
+ * generator at `n / 2` and `4n` and requires the time to grow about linearly
+ * (≈ 8×; quadratic would be ≈ 64×), so a slow or contended runner, which
  * slows both runs alike, cannot fail it. Absolute timings are logged, not
  * asserted.
  *
@@ -18,37 +18,45 @@ import { describe, expect } from "vite-plus/test";
 import { parse, serialize } from "../src/wikitext/index.ts";
 import { readFixture } from "./helpers/fixtures.ts";
 
-/** The best of `runs` timings of `run`, in ms, after `warmups` untimed runs (a JIT warm-up). */
-function bestTime(run: () => void, warmups: number, runs: number): number {
-  Arr.makeBy(warmups, run);
-  return Math.min(
-    ...Arr.makeBy(runs, () => {
-      const t0 = performance.now();
-      run();
-      return performance.now() - t0;
-    }),
-  );
-}
-
-/** The best of `runs` timed parses of `src`, in ms, after a JIT warm-up. */
-function bestParseTime(src: string, runs = 10): number {
-  return bestTime(() => parse(src), 3, runs);
-}
-
-/** Linear growth makes the ratio about 4, quadratic about 16; 8 leaves room for noise. */
-const MAX_GROWTH = 8;
+/** One parse of `src`, in ms. */
+const parseTime = (src: string): number => {
+  const t0 = performance.now();
+  parse(src);
+  return performance.now() - t0;
+};
 
 /**
- * Parses `generate(n)` and `generate(4 * n)`, logs both timings, and fails
+ * The best of `runs` timed parses of each of `small` and `large`, in ms, after
+ * a JIT warm-up. The runs alternate, so a runner that slows down part-way
+ * slows both alike.
+ */
+function bestParseTimes(small: string, large: string, runs = 12): readonly [number, number] {
+  Arr.makeBy(3, () => [parse(small), parse(large)]);
+  const pairs = Arr.makeBy(runs, () => [parseTime(small), parseTime(large)] as const);
+  return [Math.min(...Arr.map(pairs, ([a]) => a)), Math.min(...Arr.map(pairs, ([, b]) => b))];
+}
+
+/** How much larger the large input is than the small one. */
+const SCALE = 8;
+
+/**
+ * Linear growth makes the ratio about 8 and quadratic about 64. The parser
+ * itself grows a little faster than linear (about n^1.25, from allocating the
+ * larger tree), so typical ratios are 10 to 14; 28 leaves room for a noisy
+ * runner while a quadratic regression still fails by more than twice over.
+ */
+const MAX_GROWTH = 28;
+
+/**
+ * Parses `generate(n / 2)` and `generate(4 * n)`, logs both timings, and fails
  * when the larger took more than {@link MAX_GROWTH} times as long. Both
  * inputs must also round-trip.
  */
 const expectLinear = (name: string, generate: (n: number) => string, n: number) =>
   Effect.gen(function* () {
-    const small = generate(n);
+    const small = generate(Math.round((4 * n) / SCALE));
     const large = generate(4 * n);
-    const smallTime = bestParseTime(small);
-    const largeTime = bestParseTime(large);
+    const [smallTime, largeTime] = bestParseTimes(small, large);
     const ratio = largeTime / smallTime;
     yield* Console.log(
       `[perf] parse ${name}: ${small.length} chars ${smallTime.toFixed(2)} ms, ` +

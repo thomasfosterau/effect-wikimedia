@@ -189,6 +189,8 @@ export default defineConfig({
             "it.effect",
             "it.effect.each",
             "it.effect.skipIf",
+            "it.effect.prop",
+            "it.prop",
             "it.live",
             "it.live.each",
             "it.live.skipIf",
@@ -273,6 +275,11 @@ export default defineConfig({
       reportsDirectory: "./coverage",
       include: ["src/**/*.ts"],
       exclude: ["**/*.d.ts"],
+      // Floors just under the suite's figures: a change that drops the only
+      // test of a branch fails. The fuzz properties draw new inputs each run,
+      // so branches get a point of headroom. Raise these; never lower them to
+      // land untested code.
+      thresholds: { statements: 97, branches: 91, functions: 96, lines: 98, perFile: false },
     },
   },
 });

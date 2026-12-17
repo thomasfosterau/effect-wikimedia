@@ -465,7 +465,7 @@ describe("Wikidata.getEntities — batching", () => {
       const result = yield* Wikidata.getEntities("www.wikidata.org", ["Q1", "Q999999999"]).pipe(
         provideClient,
       );
-      expect(result.Q1).toBeDefined();
+      expect(result.Q1?.id).toBe("Q1");
       expect(result.Q999999999).toBeUndefined();
     }),
   );
