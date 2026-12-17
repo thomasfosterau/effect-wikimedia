@@ -16,7 +16,14 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SynchronizedRef from "effect/SynchronizedRef";
-import { FetchHttpClient, HttpClient, HttpClientRequest, type HttpClientError } from "effect/http";
+import * as Stream from "effect/Stream";
+import {
+  FetchHttpClient,
+  Headers,
+  HttpClient,
+  HttpClientRequest,
+  type HttpClientError,
+} from "effect/http";
 import { normaliseWikimediaHost } from "./addressing.ts";
 import {
   AuthFailed,
@@ -478,15 +485,11 @@ const pauseHost = (gate: HostGate, error: WikimediaError): Effect.Effect<void> =
  * attempt to it, from any fiber, waits out the server's `Retry-After` before
  * it is sent, rather than only the attempt that received it.
  */
-const send = <A, R>(
-  attempt: Effect.Effect<A, WikimediaError, R>,
-  gate: HostGate,
-  retry?: RetryOptions,
-): Effect.Effect<A, WikimediaError, R> =>
+/** `effect`, failing with a {@link TimeoutFailure} once {@link RequestTimeout} passes. */
+const withRequestTimeout = <A, R>(effect: Effect.Effect<A, WikimediaError, R>) =>
   Effect.gen(function* () {
     const timeout = Duration.fromInputUnsafe(yield* RequestTimeout);
-    const policy = retry ?? (yield* RetryPolicy);
-    const timed = attempt.pipe(
+    return yield* effect.pipe(
       Effect.timeoutOrElse({
         duration: timeout,
         orElse: () =>
@@ -496,6 +499,17 @@ const send = <A, R>(
             }),
           ),
       }),
+    );
+  });
+
+const send = <A, R>(
+  attempt: Effect.Effect<A, WikimediaError, R>,
+  gate: HostGate,
+  retry?: RetryOptions,
+): Effect.Effect<A, WikimediaError, R> =>
+  Effect.gen(function* () {
+    const policy = retry ?? (yield* RetryPolicy);
+    const timed = withRequestTimeout(attempt).pipe(
       Effect.withSpan("WikimediaClient.attempt"),
       Effect.tapError((error) => pauseHost(gate, error)),
     );
@@ -538,7 +552,10 @@ const makeWikimediaClient = Effect.fnUntraced(function* () {
         // Chromium drops `User-Agent` on `fetch` but sends `Api-User-Agent`,
         // the header Wikimedia's API etiquette asks browser clients to use.
         HttpClientRequest.setHeaders({ "user-agent": userAgent, "api-user-agent": userAgent }),
-        HttpClientRequest.acceptJson,
+        (withAgent) =>
+          Option.isSome(Headers.get(withAgent.headers, "accept"))
+            ? withAgent
+            : HttpClientRequest.acceptJson(withAgent),
       ),
     ),
   );
@@ -549,7 +566,11 @@ const makeWikimediaClient = Effect.fnUntraced(function* () {
    * {@link RequestFailed}. Shared by `getJson` and `getText` so the
    * status-classification logic exists once.
    */
-  const respond = Effect.fnUntraced(function* (validRequest: WikimediaRequest, call: Call) {
+  const respond = Effect.fnUntraced(function* (
+    validRequest: WikimediaRequest,
+    call: Call,
+    headers: Readonly<Record<string, string>> = {},
+  ) {
     yield* Effect.annotateCurrentSpan({
       "wikimedia.host": validRequest.host,
       "wikimedia.path": validRequest.path,
@@ -559,9 +580,10 @@ const makeWikimediaClient = Effect.fnUntraced(function* () {
       onNone: () => HttpClientRequest.get(url),
       onSome: (form) => HttpClientRequest.post(url).pipe(HttpClientRequest.bodyUrlParams(form)),
     });
+    const withHeaders = HttpClientRequest.setHeaders(base, headers);
     const request = Option.isSome(call.auth)
-      ? HttpClientRequest.bearerToken(base, yield* call.auth.value.accessToken)
-      : base;
+      ? HttpClientRequest.bearerToken(withHeaders, yield* call.auth.value.accessToken)
+      : withHeaders;
     const response = yield* client
       .execute(request)
       .pipe(Effect.mapError((error) => fromHttpClientError(error, call.sensitive)));
@@ -714,7 +736,22 @@ const makeWikimediaClient = Effect.fnUntraced(function* () {
       retry,
     );
 
-  return { getJson, getText, postForm } as const;
+  const getStream = (
+    request: WikimediaRequest,
+    headers?: Readonly<Record<string, string>>,
+  ): Stream.Stream<Uint8Array, WikimediaError> =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const valid = yield* validated(request);
+        const call: Call = { auth: Option.none(), form: Option.none(), sensitive: false };
+        const response = yield* withRequestTimeout(respond(valid, call, headers)).pipe(
+          Effect.withSpan("WikimediaClient.connect"),
+        );
+        return Stream.mapError(response.stream, (error) => fromHttpClientError(error, false));
+      }),
+    );
+
+  return { getJson, getText, getStream, postForm } as const;
 });
 
 /**
@@ -857,6 +894,24 @@ export class WikimediaClient extends Context.Service<
       request: WikimediaRequest,
       retry?: RetryOptions,
     ) => Effect.Effect<string, WikimediaError>;
+    /**
+     * Sends a GET for `request`, adding `headers`, and streams the body's
+     * bytes as they arrive, for long-lived responses such as Server-Sent
+     * Events. Only the connection is held to {@link RequestTimeout}: once a
+     * `2xx` answer arrives, the body streams for as long as the server sends
+     * it. The request is anonymous, holds no {@link MaxConcurrentRequests}
+     * slot and is never retried; a caller that resumes reconnects itself.
+     * Fails with {@link InvalidRequest} for a host outside the allowed
+     * families, {@link RateLimited} for a `429` / `503`, and
+     * {@link RequestFailed} for any other non-2xx status, a transport error
+     * (while connecting or mid-body) or a connection that outlasts
+     * {@link RequestTimeout}. Interrupting the stream cancels the body.
+     * An `accept` in `headers` replaces the default `application/json`.
+     */
+    readonly getStream: (
+      request: WikimediaRequest,
+      headers?: Readonly<Record<string, string>>,
+    ) => Stream.Stream<Uint8Array, WikimediaError>;
     /**
      * Sends a POST for `request` with `body` as an
      * `application/x-www-form-urlencoded` form, and decodes the JSON answer

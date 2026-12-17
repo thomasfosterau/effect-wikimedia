@@ -36,6 +36,7 @@ Every namespace is exported from the package root and from its own subpath (`@th
 | `Edit`           | Page edits and Wikidata entity edits as an authenticated user, with CSRF tokens and conflict detection.       |
 | `Commons`        | Commons file URLs and file info.                                                                              |
 | `Wikidata`       | The typed Wikidata item and lexeme models, `wbgetentities` and `wbsearchentities`, or the Wikibase REST API.  |
+| `EventStreams`   | Wikimedia's change feeds (`recentchange`, `page-create`, …) as a typed `Stream` that resumes after a drop.    |
 | `Sparql`         | Wikidata Query Service (SPARQL) queries with typed result terms.                                              |
 | `Wikitext`       | A pure wikitext parser with a lossless serializer, queries, and views (sections, infoboxes, tables, …).       |
 | `Dumps`          | Wikidata JSON and MediaWiki XML dumps as constant-memory `Stream`s, multistream random access and workers.    |

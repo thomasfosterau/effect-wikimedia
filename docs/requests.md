@@ -115,3 +115,23 @@ Automated editing is governed by each wiki's bot policy. On Wikipedia and Wikida
 Only continuation keys (`continue`, and keys ending in `continue` or `offset`, such as `cmcontinue` or `sroffset`) pass from an answer into the next request, so a tampered answer can't change the request's action, list or origin. `params` may not set `action`, `format`, `formatversion`, `continue`, `rawcontinue`, `origin`, `crossorigin`, `maxlag` or `assert`.
 
 `Action.categoryMembers`, `backlinks`, `allPages`, `revisions` and `recentChanges` are typed listings built on it.
+
+## Change feeds
+
+`EventStreams.stream(names, schema)` reads Wikimedia's [EventStreams](https://stream.wikimedia.org/?doc) (`stream.wikimedia.org`) as a `Stream` of `{ id, event }`, with typed schemas for `recentchange`, `revision-create`, `page-create` and `page-move`. EventStreams sends every event of a stream, for every wiki, so filtering happens in the client:
+
+```ts
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
+import { Core, EventStreams } from "@thomasfosterau/effect-wikimedia";
+
+// Edits to English Wikipedia's articles (namespace 0), as they happen.
+const articleEdits = EventStreams.stream(["recentchange"], EventStreams.RecentChange, {
+  filter: (change) => change.wiki === "enwiki" && change.namespace === 0 && change.type === "edit",
+}).pipe(
+  Stream.runForEach(({ id, event }) => Effect.log(`${event.title} (resume from ${id})`)),
+  Effect.provide(Core.wikimediaLayer),
+);
+```
+
+The stream reconnects when a connection drops, sending `Last-Event-ID` so no event arrives twice, with an exponential backoff (`reconnect` takes your own `Schedule`). To survive a restart, store the last `id` you handled and pass it back as `since`; `since` also takes a `DateTime.Utc`. EventStreams keeps events for a limited time, so a consumer offline for longer misses some. Events that don't decode through your schema are skipped and counted in `EventStreams.skippedEvents`, and Wikimedia's canary events are dropped. The connection holds none of the client's per-host request slots and isn't subject to `RequestTimeout` once it is open.
