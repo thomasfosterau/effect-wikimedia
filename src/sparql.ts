@@ -34,12 +34,21 @@
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
+import * as SchemaIssue from "effect/SchemaIssue";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Str from "effect/String";
-import { InvalidRequest, lenientField, type RetryOptions, WikimediaClient } from "./core/index.ts";
+import {
+  InvalidRequest,
+  lenientField,
+  type RetryOptions,
+  WikimediaClient,
+  type WikimediaError,
+} from "./core/index.ts";
 
 /** The default WDQS host — the public Wikidata Query Service SPARQL endpoint. */
 export const WDQS_HOST = "query.wikidata.org";
@@ -361,17 +370,46 @@ export interface QueryOptions {
    * {@link hasLimitClause}.
    */
   readonly allowUnbounded?: boolean;
-  /** The WDQS host. Defaults to {@link WDQS_HOST}. */
+  /**
+   * The SPARQL endpoint's host. Defaults to {@link WDQS_HOST}. Set it to reach
+   * another graph or a mirror that serves the same protocol at
+   * {@link WDQS_PATH}.
+   */
   readonly host?: string;
+  /**
+   * How the query reaches the endpoint. `"auto"` (the default) sends it in
+   * the URL, as a GET, until its percent-encoded form is longer than
+   * {@link MAX_GET_QUERY_LENGTH}, and as a URL-encoded POST body after that.
+   * `"get"` and `"post"` force one. Both are the SPARQL 1.1 Protocol's query
+   * operation and give the same results; a POST is never cached by WDQS.
+   */
+  readonly method?: "auto" | "get" | "post";
 }
+
+/**
+ * The longest percent-encoded query {@link query} sends in a URL by default.
+ * Above it, `method: "auto"` sends a POST, since proxies and servers may
+ * refuse a URL of more than a few kilobytes.
+ */
+export const MAX_GET_QUERY_LENGTH = 2000;
+
+/** Whether `options` send `sparql` as a POST. */
+const usesPost = (sparql: string, options?: QueryOptions): boolean => {
+  const method = options?.method ?? "auto";
+  return (
+    method === "post" ||
+    (method === "auto" && encodeURIComponent(sparql).length > MAX_GET_QUERY_LENGTH)
+  );
+};
 
 /**
  * Runs a SPARQL query against WDQS and decodes the JSON results into typed
  * terms, or, for an `ASK`, its answer ({@link SparqlResults.boolean}). Enforces the LIMIT discipline: unless `allowUnbounded` is set, a
  * query with no `LIMIT` clause fails {@link InvalidRequest} before
  * any request is made. The query text is sent as a percent-encoded query
- * parameter (never interpolated into the path), over the shared client's UA
- * and retry etiquette; `format=json` is forced.
+ * parameter, or for a long query as a URL-encoded POST body (see
+ * {@link QueryOptions.method}), never interpolated into the path, over the
+ * shared client's UA and retry etiquette; `format=json` is forced.
  */
 export const query = Effect.fn("Sparql.query")(function* (
   sparql: string,
@@ -392,16 +430,211 @@ export const query = Effect.fn("Sparql.query")(function* (
     return yield* new InvalidRequest({ kind: "missingLimit", value: sparql.slice(0, 120) });
   }
   const client = yield* WikimediaClient;
-  const response = yield* client.getJson(
-    {
-      host: options?.host ?? WDQS_HOST,
-      path: WDQS_PATH,
-      params: { query: sparql, format: "json" },
-      // WDQS does not accept the Action API's `maxlag` parameter.
-      maxlagSeconds: Option.none(),
-    },
-    SparqlResultsResponse,
-    retry,
-  );
+  const host = options?.host ?? WDQS_HOST;
+  const params = { query: sparql, format: "json" };
+  // WDQS does not accept the Action API's `maxlag` parameter.
+  const maxlagSeconds = Option.none<number>();
+  const response = yield* usesPost(sparql, options)
+    ? client.postForm(
+        { host, path: WDQS_PATH, maxlagSeconds },
+        params,
+        SparqlResultsResponse,
+        retry,
+      )
+    : client.getJson(
+        { host, path: WDQS_PATH, params, maxlagSeconds },
+        SparqlResultsResponse,
+        retry,
+      );
   return normaliseResults(response);
 });
+
+// ── Typed rows ───────────────────────────────────────────────────────────
+
+/** The IRI prefix of a Wikidata entity in WDQS results, as in `wd:Q42`. */
+export const WIKIDATA_ENTITY_PREFIX = "http://www.wikidata.org/entity/";
+
+const UriFields = Schema.TaggedStruct("uri", {
+  /** The IRI. */
+  value: Schema.String,
+});
+
+const LiteralFields = Schema.TaggedStruct("literal", {
+  /** The literal's lexical form. */
+  value: Schema.String,
+});
+
+/**
+ * A term schema for {@link queryAs}: an IRI ({@link UriTerm}), decoded to
+ * the IRI string. Any other term fails.
+ */
+export const Iri = UriFields.pipe(
+  Schema.decodeTo(
+    Schema.String,
+    SchemaTransformation.transform({
+      decode: (term) => term.value,
+      encode: (value) => ({ _tag: "uri" as const, value }),
+    }),
+  ),
+);
+
+/** Escapes `text` for use as a literal in a `RegExp`. */
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * A term schema for {@link queryAs}: an entity IRI, decoded through `id`
+ * after `prefix` (by default {@link WIKIDATA_ENTITY_PREFIX}) is removed. With
+ * `Wikidata.ItemId`, `http://www.wikidata.org/entity/Q42` decodes to the
+ * branded `"Q42"`, and a property, a lexeme or another site's IRI fails.
+ */
+export const EntityIri = <S extends Schema.Codec<unknown, string, unknown, unknown>>(
+  id: S,
+  prefix: string = WIKIDATA_ENTITY_PREFIX,
+) =>
+  Schema.TaggedStruct("uri", {
+    /** The IRI, which must start with `prefix`. */
+    value: Schema.String.check(Schema.isPattern(new RegExp(`^${escapeRegExp(prefix)}`))),
+  }).pipe(
+    Schema.decodeTo(
+      id,
+      SchemaTransformation.transform({
+        decode: (term) => term.value.slice(prefix.length),
+        encode: (local: string) => ({ _tag: "uri" as const, value: `${prefix}${local}` }),
+      }),
+    ),
+  );
+
+/**
+ * A term schema for {@link queryAs}: a literal whose lexical form decodes
+ * through `value`, a schema from a string. `Literal(Schema.String)` takes the
+ * text as it is, and `Literal(Schema.FiniteFromString)` reads an
+ * `xsd:decimal` or `xsd:integer` as a number. The datatype is not checked.
+ */
+export const Literal = <S extends Schema.Codec<unknown, string, unknown, unknown>>(value: S) =>
+  LiteralFields.pipe(
+    Schema.decodeTo(
+      value,
+      SchemaTransformation.transform({
+        decode: (term) => term.value,
+        encode: (lexical: string) => ({ _tag: "literal" as const, value: lexical }),
+      }),
+    ),
+  );
+
+/**
+ * A term schema for {@link queryAs}: a language-tagged literal, such as an
+ * `rdfs:label`, decoded to its text and language tag. A literal without a
+ * language tag fails.
+ */
+export const LangString = Schema.TaggedStruct("literal", {
+  /** The text. */
+  value: Schema.String,
+  /** The language tag, which must be present. */
+  language: Schema.Option(Schema.String).check(
+    Schema.makeFilter(Option.isSome, {
+      identifier: "LanguageTagged",
+      title: "language-tagged",
+      description: "a language-tagged literal",
+      expected: "a language-tagged literal",
+    }),
+  ),
+}).pipe(
+  Schema.decodeTo(
+    Schema.Struct({
+      /** The text. */
+      value: Schema.String,
+      /** The language tag as the server sent it, such as `"en"`. */
+      language: Schema.String,
+    }),
+    SchemaTransformation.transform({
+      decode: (term) => ({
+        value: term.value,
+        language: Option.getOrUndefined(term.language) ?? "",
+      }),
+      encode: ({ value, language }) => ({
+        _tag: "literal" as const,
+        value,
+        language: Option.some(language),
+      }),
+    }),
+  ),
+);
+
+export type LangString = typeof LangString.Type;
+
+/** A row of a {@link queryAs} result that its schema rejected. */
+export class RowDecodeError extends Schema.TaggedError<
+  RowDecodeError,
+  { readonly brand: unique symbol }
+>()("RowDecodeError", {
+  /** The row's position in the results, from 0. */
+  index: Schema.Int,
+  /**
+   * The variable whose term failed, when the failure is in one; `None` when it
+   * concerns the row as a whole.
+   */
+  variable: Schema.Option(Schema.String),
+  /** The schema's account of the failure, for logs rather than parsing. */
+  detail: Schema.String,
+}) {}
+
+/** The first variable a decode `issue` points into, if any. */
+const failedVariable = (issue: SchemaIssue.Issue): Option.Option<string> =>
+  Match.value(issue).pipe(
+    Match.tag("Pointer", ({ path }) => Option.liftPredicate(path[0], P.isString)),
+    Match.tag("Composite", ({ issues }) => Arr.findFirst(issues, failedVariable)),
+    Match.tag("Encoding", "Filter", (inner) => failedVariable(inner.issue)),
+    Match.orElse(() => Option.none()),
+  );
+
+/**
+ * Runs a SPARQL query as {@link query} does and decodes each result row
+ * through `row`, a schema over the row's variables. Build it from the term
+ * schemas ({@link Iri}, {@link EntityIri}, {@link Literal}, {@link LangString})
+ * or any schema over a {@link SparqlTerm}; a variable a row may leave unbound
+ * is an optional key. The first row that fails ends the query with
+ * {@link RowDecodeError}, naming the row and the variable.
+ *
+ * @example
+ * ```ts
+ * import * as Schema from "effect/Schema";
+ * import { Sparql, Wikidata } from "@thomasfosterau/effect-wikimedia";
+ *
+ * const Row = Schema.Struct({
+ *   item: Sparql.EntityIri(Wikidata.ItemId),
+ *   label: Sparql.LangString,
+ *   population: Schema.optionalKey(Sparql.Literal(Schema.FiniteFromString)),
+ * });
+ * const cities = Sparql.queryAs(
+ *   "SELECT ?item ?label ?population WHERE { ... } LIMIT 10",
+ *   Row,
+ * );
+ * ```
+ */
+export const queryAs = <S extends Schema.Top>(
+  sparql: string,
+  row: S,
+  options?: QueryOptions,
+  retry?: RetryOptions,
+): Effect.Effect<
+  ReadonlyArray<S["Type"]>,
+  WikimediaError | RowDecodeError,
+  WikimediaClient | S["DecodingServices"]
+> =>
+  Effect.flatMap(query(sparql, options, retry), (results) =>
+    Effect.forEach(
+      results.bindings,
+      (binding, index) =>
+        Schema.decodeEffect(row)(binding).pipe(
+          Effect.mapError(
+            (error) =>
+              new RowDecodeError({
+                index,
+                variable: failedVariable(error.issue),
+                detail: error.message,
+              }),
+          ),
+        ),
+      { concurrency: 1 },
+    ),
+  ).pipe(Effect.withSpan("Sparql.queryAs"));
