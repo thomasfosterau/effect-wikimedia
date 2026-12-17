@@ -20,6 +20,8 @@
  * - **`Wikidata`** — the typed Wikidata item / claim model (branded
  *   `Q`/`P`/`L` ids, the full snak datavalue union) plus `wbgetentities`
  *   (batched, 50-id chunking) and `wbsearchentities`.
+ * - **`Edit`** — writes as an authenticated user: page edits and Wikidata
+ *   entity edits, with CSRF tokens and edit-conflict detection.
  * - **`Sparql`** — the Wikidata Query Service (WDQS) SPARQL client: typed
  *   result terms and a LIMIT-enforcing query helper.
  * - **`Wikitext`** — a pure wikitext → typed AST parser, written with the
@@ -51,6 +53,7 @@ export * as Action from "./action/index.ts";
 export * as Commons from "./commons.ts";
 export * as Core from "./core/index.ts";
 export * as Dumps from "./dumps/index.ts";
+export * as Edit from "./edit/index.ts";
 export * as Reconciliation from "./reconciliation/index.ts";
 export * as Rest from "./rest.ts";
 export * as Sparql from "./sparql.ts";
