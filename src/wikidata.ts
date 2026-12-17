@@ -76,8 +76,28 @@ export const LexemeId = Schema.String.pipe(
 );
 export type LexemeId = typeof LexemeId.Type;
 
+/** A lexeme **form** id — a lexeme id, `-F` and digits (`L7-F4`). */
+export const FormId = Schema.String.pipe(
+  Schema.check(Schema.isPattern(/^L[1-9]\d{0,18}-F[1-9]\d{0,18}$/)),
+  Schema.brand("Wikidata/FormId"),
+);
+export type FormId = typeof FormId.Type;
+
+/** A lexeme **sense** id — a lexeme id, `-S` and digits (`L7-S1`). */
+export const SenseId = Schema.String.pipe(
+  Schema.check(Schema.isPattern(/^L[1-9]\d{0,18}-S[1-9]\d{0,18}$/)),
+  Schema.brand("Wikidata/SenseId"),
+);
+export type SenseId = typeof SenseId.Type;
+
 /** Any of the branded entity ids this module surfaces. */
 export type EntityId = ItemId | PropertyId | LexemeId;
+
+/**
+ * Any id an entity-valued statement can point at: an {@link EntityId}, or a
+ * lexeme's {@link FormId} or {@link SenseId}.
+ */
+export type EntityValueId = EntityId | FormId | SenseId;
 
 /**
  * Validates a Wikidata **item** id (`Q` + digits) and upper-cases it.
@@ -100,11 +120,22 @@ export function parseLexemeId(raw: string): Option.Option<LexemeId> {
   return Schema.decodeOption(LexemeId)(raw.trim().toUpperCase());
 }
 
+/** Validates a lexeme **form** id (`L7-F4`), upper-cased; returns the branded id or `None`. */
+export function parseFormId(raw: string): Option.Option<FormId> {
+  return Schema.decodeOption(FormId)(raw.trim().toUpperCase());
+}
+
+/** Validates a lexeme **sense** id (`L7-S1`), upper-cased; returns the branded id or `None`. */
+export function parseSenseId(raw: string): Option.Option<SenseId> {
+  return Schema.decodeOption(SenseId)(raw.trim().toUpperCase());
+}
+
 /**
  * Validates any entity id, dispatching on the leading letter. Returns the
  * appropriate branded id, or `None` for anything that is not a plain
- * `Q`/`P`/`L` id (lexeme forms / senses like `L1-F1` are intentionally out
- * of scope and degrade to `None`).
+ * `Q`/`P`/`L` id. A lexeme form or sense (`L1-F1`, `L1-S1`) is not an
+ * entity of its own here, so it is `None`: use {@link parseEntityValueId},
+ * which accepts them too.
  */
 export function parseEntityId(raw: string): Option.Option<EntityId> {
   const head = raw.trim().charAt(0).toUpperCase();
@@ -112,6 +143,19 @@ export function parseEntityId(raw: string): Option.Option<EntityId> {
   if (head === "P") return parsePropertyId(raw);
   if (head === "L") return parseLexemeId(raw);
   return Option.none();
+}
+
+/**
+ * Validates any id an entity-valued statement can point at: an entity id as
+ * {@link parseEntityId} accepts, or a lexeme form or sense id. Returns the
+ * branded id, or `None` for anything else.
+ */
+export function parseEntityValueId(raw: string): Option.Option<EntityValueId> {
+  return Option.firstSomeOf<EntityValueId>([
+    parseEntityId(raw),
+    parseFormId(raw),
+    parseSenseId(raw),
+  ]);
 }
 
 // ── Field bounds (defence in depth over untrusted response text) ─────────
@@ -164,12 +208,12 @@ export interface WikibaseEntityIdValue {
   /** Discriminates this value in the {@link DataValue} union: Wikibase's datavalue `type`. */
   readonly _tag: "wikibase-entityid";
   /**
-   * The referenced entity's branded id, upper-cased. A value whose `id` is
-   * not a plain `Q`/`P`/`L` id (a lexeme form or sense such as `L1-F1`, an
-   * entity schema such as `E10`, or a legacy value with only a `numeric-id`)
-   * degrades to {@link UnknownValue} instead.
+   * The referenced entity's branded id, upper-cased: an item, property or
+   * lexeme, or a lexeme's form or sense (`L7-F4`, `L7-S1`). A value whose
+   * `id` is none of these (an entity schema such as `E10`, or a legacy value
+   * with only a `numeric-id`) degrades to {@link UnknownValue} instead.
    */
-  readonly id: EntityId;
+  readonly id: EntityValueId;
   /**
    * The raw `entity-type` discriminator (`"item"`, `"property"`, `"lexeme"`,
    * …), trimmed; `None` when Wikibase sent none. It is not checked against
@@ -567,6 +611,73 @@ export interface WikidataItem {
   readonly claims: Readonly<Record<string, readonly Statement[]>>;
 }
 
+/**
+ * One form of a {@link WikidataLexeme} (`ontolex:Form`): a way the lexeme is
+ * written, such as a plural or a past tense.
+ */
+export interface LexemeForm {
+  /** The form's id (`L7-F4`), validated and upper-cased. */
+  readonly id: FormId;
+  /**
+   * The form's written representations, keyed by spelling-variant language
+   * code (`"en"`, `"en-gb"`), with the rules of {@link WikidataItem.labels}.
+   */
+  readonly representations: LanguageMap;
+  /**
+   * The items naming its grammatical features (`Q110786` singular,
+   * `Q146786` plural, …), in Wikibase's order and at most
+   * {@link MAX_LIST_ENTRIES}; entries that are not item ids are dropped.
+   */
+  readonly grammaticalFeatures: readonly ItemId[];
+  /** The form's statements (`P898` IPA, `P443` pronunciation audio, …), as {@link WikidataItem.claims}. */
+  readonly claims: Readonly<Record<string, readonly Statement[]>>;
+}
+
+/** One sense of a {@link WikidataLexeme} (`ontolex:LexicalSense`): one meaning of the lexeme. */
+export interface LexemeSense {
+  /** The sense's id (`L7-S1`), validated and upper-cased. */
+  readonly id: SenseId;
+  /**
+   * The sense's short glosses, keyed by language code, with the rules of
+   * {@link WikidataItem.labels}.
+   */
+  readonly glosses: LanguageMap;
+  /**
+   * The sense's statements, as {@link WikidataItem.claims}. `P5137` (item for
+   * this sense) names the concept the sense means; `P5972` its translations.
+   */
+  readonly claims: Readonly<Record<string, readonly Statement[]>>;
+}
+
+/**
+ * A typed Wikidata **lexeme** (`L…`): a word or phrase of one language, with
+ * its forms and senses. Read with {@link getLexemes} or {@link decodeLexeme};
+ * {@link getEntities} reads a lexeme as a {@link WikidataItem}, which keeps
+ * only its id, type and statements. Lexeme data is CC0.
+ */
+export interface WikidataLexeme {
+  /** The lexeme's id, validated and upper-cased. */
+  readonly id: LexemeId;
+  /**
+   * The lemma (citation form) in each spelling variant, keyed by language
+   * code, with the rules of {@link WikidataItem.labels}.
+   */
+  readonly lemmas: LanguageMap;
+  /** The item for the lexeme's language (`Q1860` English); `None` when absent or not an item id. */
+  readonly language: Option.Option<ItemId>;
+  /** The item for its lexical category (`Q1084` noun); `None` when absent or not an item id. */
+  readonly lexicalCategory: Option.Option<ItemId>;
+  /** The lexeme's own statements, as {@link WikidataItem.claims}. */
+  readonly claims: Readonly<Record<string, readonly Statement[]>>;
+  /**
+   * Its forms, in Wikibase's order and at most {@link MAX_LIST_ENTRIES}. A
+   * form whose id is invalid or belongs to another lexeme is dropped.
+   */
+  readonly forms: readonly LexemeForm[];
+  /** Its senses, with the rules of {@link WikidataLexeme.forms}. */
+  readonly senses: readonly LexemeSense[];
+}
+
 // ── The wire shape: parsed JSON, read defensively ─────────────────────────
 
 /**
@@ -651,7 +762,7 @@ interface DataValueInput {
 const matchDataValue = Match.type<DataValueInput>().pipe(
   Match.when({ type: "wikibase-entityid" }, ({ fields, unknown }): DataValue => {
     const entityType = sanitiseText(fields["entity-type"]);
-    return Option.match(Option.flatMap(stringOf(fields["id"]), parseEntityId), {
+    return Option.match(Option.flatMap(stringOf(fields["id"]), parseEntityValueId), {
       onNone: () => unknown,
       onSome: (id): DataValue => ({ _tag: "wikibase-entityid", id, entityType }),
     });
@@ -951,6 +1062,87 @@ export function normaliseEntities(response: WbGetEntitiesResponse): Record<strin
   );
 }
 
+/** The item id in a JSON value; `None` when it is not a string holding one. */
+function itemIdOf(raw?: Schema.Json): Option.Option<ItemId> {
+  return Option.flatMap(stringOf(raw), parseItemId);
+}
+
+/** Whether a form or sense id belongs to `lexeme` (`L7-F4` to `L7`). */
+const belongsTo = (lexeme: LexemeId, id: string): boolean => id.startsWith(`${lexeme}-`);
+
+/** Normalises one form of `lexeme`; `None` when its id is invalid or another lexeme's. */
+function normaliseForm(lexeme: LexemeId, raw: Schema.JsonObject): Option.Option<LexemeForm> {
+  return Option.map(
+    Option.filter(Option.flatMap(stringOf(raw["id"]), parseFormId), (id) => belongsTo(lexeme, id)),
+    (id): LexemeForm => ({
+      id,
+      representations: normaliseTermMap(raw["representations"]),
+      grammaticalFeatures: keepUsable(
+        Array.isArray(raw["grammaticalFeatures"]) ? raw["grammaticalFeatures"] : [],
+        MAX_LIST_ENTRIES,
+        itemIdOf,
+      ),
+      claims: normaliseClaims(raw["claims"]),
+    }),
+  );
+}
+
+/** Normalises one sense of `lexeme`; `None` when its id is invalid or another lexeme's. */
+function normaliseSense(lexeme: LexemeId, raw: Schema.JsonObject): Option.Option<LexemeSense> {
+  return Option.map(
+    Option.filter(Option.flatMap(stringOf(raw["id"]), parseSenseId), (id) => belongsTo(lexeme, id)),
+    (id): LexemeSense => ({
+      id,
+      glosses: normaliseTermMap(raw["glosses"]),
+      claims: normaliseClaims(raw["claims"]),
+    }),
+  );
+}
+
+/**
+ * Normalises one parsed lexeme object into a typed {@link WikidataLexeme};
+ * `None` when it carries no valid lexeme id or Wikibase flagged it
+ * `missing`. Lenient in the way {@link normaliseItem} is.
+ */
+export function normaliseLexeme(raw: Schema.JsonObject): Option.Option<WikidataLexeme> {
+  if (raw["missing"] !== undefined) return Option.none();
+  return Option.map(Option.flatMap(stringOf(raw["id"]), parseLexemeId), (id): WikidataLexeme => ({
+    id,
+    lemmas: normaliseTermMap(raw["lemmas"]),
+    language: itemIdOf(raw["language"]),
+    lexicalCategory: itemIdOf(raw["lexicalCategory"]),
+    claims: normaliseClaims(raw["claims"]),
+    forms: keepUsable(objectsIn(raw["forms"]), MAX_LIST_ENTRIES, (form) => normaliseForm(id, form)),
+    senses: keepUsable(objectsIn(raw["senses"]), MAX_LIST_ENTRIES, (sense) =>
+      normaliseSense(id, sense),
+    ),
+  }));
+}
+
+/**
+ * Decodes one parsed JSON lexeme — a `wbgetentities` entity, or a line of
+ * the Wikidata **lexeme dump** — into the typed {@link WikidataLexeme}
+ * model, as {@link decodeEntity} does for items. Returns `None` when the
+ * value is not a JSON object, carries no valid lexeme id, or Wikibase
+ * flagged it `missing`. Pure, total and lenient: it never throws.
+ */
+export function decodeLexeme(raw: Schema.Json): Option.Option<WikidataLexeme> {
+  return isJsonObject(raw) ? normaliseLexeme(raw) : Option.none();
+}
+
+/**
+ * Normalises a whole `wbgetentities` response into typed lexemes keyed by
+ * id, as {@link normaliseEntities} does for items. An entity that is not a
+ * lexeme, is `missing`, or carries no valid lexeme id is omitted.
+ */
+export function normaliseLexemes(response: WbGetEntitiesResponse): Record<string, WikidataLexeme> {
+  return keepUsableEntries(
+    Number.POSITIVE_INFINITY,
+    (_, raw) => Option.map(decodeLexeme(raw), (lexeme) => [lexeme.id, lexeme] as const),
+    response.entities,
+  );
+}
+
 // ── wbgetentities (batched, 50-id chunking) ──────────────────────────────
 
 /** Options for {@link getEntities}. */
@@ -999,12 +1191,48 @@ const wbGetEntitiesRequest = (
 
 /**
  * The typed entities `wbgetentities` returns for `ids` (at most
- * {@link MAX_IDS_PER_REQUEST}, already validated), keyed by id. Wikibase
- * reports an id it can't resolve (a `no-such-entity` error) by failing the
- * whole request, so a request of several ids that fails that way is sent
- * again one id at a time, and a lone id that does is absent. Every other API
- * error code fails.
+ * {@link MAX_IDS_PER_REQUEST}, already validated), keyed by id, read with
+ * `normalise`. Wikibase reports an id it can't resolve (a `no-such-entity`
+ * error) by failing the whole request, so a request of several ids that
+ * fails that way is sent again one id at a time, and a lone id that does is
+ * absent. Every other API error code fails.
  */
+const fetchWith = <A>(
+  normalise: (response: WbGetEntitiesResponse) => Record<string, A>,
+  client: WikimediaClient["Service"],
+  host: string,
+  ids: readonly string[],
+  props: string,
+  languages: string,
+  retry?: RetryOptions,
+): Effect.Effect<Record<string, A>, WikimediaError> =>
+  client
+    .getJson(wbGetEntitiesRequest(host, ids, props, languages), WbGetEntitiesResponse, retry)
+    .pipe(
+      absentOnApiError(["no-such-entity"]),
+      Effect.flatMap(
+        Option.match({
+          onSome: (response) => Effect.succeed(normalise(response)),
+          onNone: () =>
+            ids.length === 1
+              ? Effect.succeed(R.empty<string, A>())
+              : Effect.map(
+                  Effect.forEach(
+                    ids,
+                    (id) => fetchWith(normalise, client, host, [id], props, languages, retry),
+                    { concurrency: 1 },
+                  ),
+                  mergeRecords,
+                ),
+        }),
+      ),
+    );
+
+/** Merges keyed records, later keys winning. */
+const mergeRecords = <A>(records: readonly Record<string, A>[]): Record<string, A> =>
+  Arr.reduce(records, R.empty<string, A>(), (merged, record) => Object.assign(merged, record));
+
+/** {@link fetchWith} reading items. */
 const fetchEntities = (
   client: WikimediaClient["Service"],
   host: string,
@@ -1013,30 +1241,7 @@ const fetchEntities = (
   languages: string,
   retry?: RetryOptions,
 ): Effect.Effect<Record<string, WikidataItem>, WikimediaError> =>
-  client
-    .getJson(wbGetEntitiesRequest(host, ids, props, languages), WbGetEntitiesResponse, retry)
-    .pipe(
-      absentOnApiError(["no-such-entity"]),
-      Effect.flatMap(
-        Option.match({
-          onSome: (response) => Effect.succeed(normaliseEntities(response)),
-          onNone: () =>
-            ids.length === 1
-              ? Effect.succeed(R.empty<string, WikidataItem>())
-              : Effect.map(
-                  Effect.forEach(
-                    ids,
-                    (id) => fetchEntities(client, host, [id], props, languages, retry),
-                    { concurrency: 1 },
-                  ),
-                  (records) =>
-                    Arr.reduce(records, R.empty<string, WikidataItem>(), (merged, record) =>
-                      Object.assign(merged, record),
-                    ),
-                ),
-        }),
-      ),
-    );
+  fetchWith(normaliseEntities, client, host, ids, props, languages, retry);
 
 /**
  * Fetches typed Wikidata entities by id via `wbgetentities`, transparently
@@ -1067,9 +1272,41 @@ export const getEntities = Effect.fn("Wikidata.getEntities")(function* (
     (group) => fetchEntities(client, host, group, props, languages, retry),
     { concurrency: 1 },
   );
-  return Arr.reduce(records, R.empty<string, WikidataItem>(), (merged, record) =>
-    Object.assign(merged, record),
+  return mergeRecords(records);
+});
+
+// ── Lexemes ──────────────────────────────────────────────────────────────
+
+/** Validates a lexeme id, failing {@link InvalidRequest} (`"lexemeId"`) for anything else. */
+const requireLexemeId = (id: string): Effect.Effect<LexemeId, InvalidRequest> =>
+  Effect.fromOption(parseLexemeId(id)).pipe(
+    Effect.mapError(() => new InvalidRequest({ kind: "lexemeId", value: id })),
   );
+
+/**
+ * Fetches typed Wikidata **lexemes** by id via `wbgetentities`, with their
+ * lemmas, language, lexical category, statements, forms and senses, chunked
+ * and merged as {@link getEntities} does. Wikibase sends a lexeme's lemmas,
+ * forms and senses whatever `props` asks for, in every language, so this
+ * asks only for `claims` and takes no language filter. Ids are validated as
+ * lexeme ids (`L` + digits) before any request, failing
+ * {@link InvalidRequest} (`"lexemeId"`); a form or sense id is not accepted,
+ * so fetch its lexeme. A lexeme absent upstream is not in the result. Fails
+ * as {@link getEntities} does.
+ */
+export const getLexemes = Effect.fn("Wikidata.getLexemes")(function* (
+  host: string,
+  ids: readonly string[],
+  retry?: RetryOptions,
+) {
+  const validated = yield* Effect.forEach(ids, requireLexemeId, { concurrency: 1 });
+  const client = yield* WikimediaClient;
+  const records = yield* Effect.forEach(
+    Arr.chunksOf(Arr.dedupe(validated), MAX_IDS_PER_REQUEST),
+    (group) => fetchWith(normaliseLexemes, client, host, group, "claims", "", retry),
+    { concurrency: 1 },
+  );
+  return mergeRecords(records);
 });
 
 // ── Batched single-entity lookup ─────────────────────────────────────────

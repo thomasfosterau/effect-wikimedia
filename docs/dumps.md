@@ -18,6 +18,8 @@ const itemCount = Dumps.fromFile("latest-all.json.bz2", { decompressor: () => un
 
 `Dumps.decompressWith(() => unbzip2())` decompresses any other byte stream, such as a `Dumps.fromHttpRange` download. Return a new decoder from each call. `unbzip2-stream` returns a classic (pre-streams2) Node stream, which `Dumps` adapts for `stream.compose`; a `Transform` from another library works as is. `unbzip2-stream` is pure JavaScript and decodes on the event loop, so where both are published the `.json.gz` dump avoids that cost.
 
+The lexeme dump (`latest-lexemes.json.bz2`) has the same layout. Read it with `Dumps.lexemeRecords` and `Dumps.onlyLexemes`, which decode each line as a `Wikidata.WikidataLexeme` with its lemmas, forms and senses.
+
 ## Multistream dumps
 
 Wikipedia's `pages-articles-multistream.xml.bz2` dumps are a run of independent bzip2 streams of 100 pages each, listed by `pages-articles-multistream-index.txt.bz2`. `Dumps.multistreamIndexRecords` and `Dumps.multistreamRanges` turn the index into byte ranges, and `Dumps.fromMultistreamRange` reads one range straight from the compressed file, so a page can be read without decompressing everything before it:

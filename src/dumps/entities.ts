@@ -39,7 +39,13 @@ import * as P from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Str from "effect/String";
-import { decodeEntity, parsePropertyId, type WikidataItem } from "../wikidata.ts";
+import {
+  decodeEntity,
+  decodeLexeme,
+  parsePropertyId,
+  type WikidataItem,
+  type WikidataLexeme,
+} from "../wikidata.ts";
 
 // ── Record model ─────────────────────────────────────────────────────────
 
@@ -140,26 +146,88 @@ function boundRaw(text: string): string {
  * {@link Wikidata.decodeEntity} documents.
  */
 export function decodeEntityLine(line: string, lineNumber: number): Option.Option<EntityRecord> {
-  return Option.map(stripFraming(line), (body): EntityRecord => {
+  return decodeLineWith(line, lineNumber, decodeEntity, (item): EntityRecord => ({
+    _tag: "entity",
+    line: lineNumber,
+    item,
+  }));
+}
+
+/**
+ * Decodes one framed dump line with `decode`, wrapping a decoded value with
+ * `hit`; the shared body of {@link decodeEntityLine} and
+ * {@link decodeLexemeLine}.
+ */
+function decodeLineWith<A, H>(
+  line: string,
+  lineNumber: number,
+  decode: (json: Schema.Json) => Option.Option<A>,
+  hit: (value: A) => H,
+): Option.Option<H | DumpLineError> {
+  return Option.map(stripFraming(line), (body): H | DumpLineError => {
     // Only a failed parse means the body is not JSON: a body of `null` parses
     // to `Some(null)`, which the entity check below rejects.
     const parsed = parseJson(body);
     if (Option.isNone(parsed)) {
       return { _tag: "error", line: lineNumber, reason: "dumps/invalid-json", raw: boundRaw(body) };
     }
-    return Option.match(decodeEntity(parsed.value), {
-      onNone: (): EntityRecord => ({
+    return Option.match(decode(parsed.value), {
+      onNone: (): DumpLineError => ({
         _tag: "error",
         line: lineNumber,
         reason: "dumps/not-an-entity",
         raw: boundRaw(body),
       }),
-      onSome: (item): EntityRecord => ({ _tag: "entity", line: lineNumber, item }),
+      onSome: hit,
     });
   });
 }
 
+/** A decoded line of the lexeme dump: the typed lexeme plus its 1-based line number. */
+export interface LexemeHit {
+  /** Always `"lexeme"`; tells a hit from a {@link DumpLineError} (`"error"`). */
+  readonly _tag: "lexeme";
+  /** 1-based line number, counted as {@link EntityHit.line} is. */
+  readonly line: number;
+  /** The lexeme on this line, as {@link Wikidata.decodeLexeme} decodes it. */
+  readonly lexeme: WikidataLexeme;
+}
+
+/** One element of the lexeme-dump stream: a decoded lexeme, or a per-line error. */
+export type LexemeRecord = LexemeHit | DumpLineError;
+
+/**
+ * Decodes a single raw line of the Wikidata **lexeme** dump into a
+ * {@link LexemeRecord}, as {@link decodeEntityLine} does for entities. A line
+ * that is JSON but not a lexeme (no valid `L` id, or flagged `missing`) is a
+ * {@link DumpLineError} with reason `dumps/not-an-entity`.
+ */
+export function decodeLexemeLine(line: string, lineNumber: number): Option.Option<LexemeRecord> {
+  return decodeLineWith(line, lineNumber, decodeLexeme, (lexeme): LexemeRecord => ({
+    _tag: "lexeme",
+    line: lineNumber,
+    lexeme,
+  }));
+}
+
 // ── The pipeline ─────────────────────────────────────────────────────────
+
+/** Splits `bytes` into numbered lines and decodes each with `decodeLine`. */
+const recordsWith = <A, E, R>(
+  bytes: Stream.Stream<Uint8Array, E, R>,
+  decodeLine: (line: string, lineNumber: number) => Option.Option<A>,
+): Stream.Stream<A, E, R> =>
+  bytes.pipe(
+    Stream.decodeText(),
+    Stream.splitLines,
+    Stream.mapAccum(
+      () => 0,
+      (count, line) => {
+        const lineNumber = count + 1;
+        return [lineNumber, Option.toArray(decodeLine(line, lineNumber))];
+      },
+    ),
+  );
 
 /**
  * Turns a raw dump byte stream into a stream of typed {@link EntityRecord}s.
@@ -170,19 +238,17 @@ export function decodeEntityLine(line: string, lineNumber: number): Option.Optio
  */
 export const entityRecords = <E, R>(
   bytes: Stream.Stream<Uint8Array, E, R>,
-): Stream.Stream<EntityRecord, E, R> =>
-  bytes.pipe(
-    Stream.decodeText(),
-    Stream.splitLines,
-    Stream.mapAccum(
-      () => 0,
-      (count, line) => {
-        const lineNumber = count + 1;
-        const record = decodeEntityLine(line, lineNumber);
-        return [lineNumber, Option.toArray(record)];
-      },
-    ),
-  );
+): Stream.Stream<EntityRecord, E, R> => recordsWith(bytes, decodeEntityLine);
+
+/**
+ * Turns a raw byte stream of the Wikidata **lexeme** dump
+ * (`latest-lexemes.json.bz2`) into a stream of typed {@link LexemeRecord}s,
+ * with the line numbering, leniency and constant memory of
+ * {@link entityRecords}.
+ */
+export const lexemeRecords = <E, R>(
+  bytes: Stream.Stream<Uint8Array, E, R>,
+): Stream.Stream<LexemeRecord, E, R> => recordsWith(bytes, decodeLexemeLine);
 
 /** Refines an {@link EntityRecord} to a successful {@link EntityHit}. */
 const isHit = (record: EntityRecord): record is EntityHit => P.isTagged(record, "entity");
@@ -199,6 +265,18 @@ export const onlyEntities = <E, R>(
   records.pipe(
     Stream.filter(isHit),
     Stream.map((r) => r.item),
+  );
+
+/**
+ * Projects a {@link LexemeRecord} stream down to the decoded
+ * {@link WikidataLexeme}s, dropping the per-line error elements.
+ */
+export const onlyLexemes = <E, R>(
+  records: Stream.Stream<LexemeRecord, E, R>,
+): Stream.Stream<WikidataLexeme, E, R> =>
+  records.pipe(
+    Stream.filter((record): record is LexemeHit => P.isTagged(record, "lexeme")),
+    Stream.map((r) => r.lexeme),
   );
 
 // ── Pure predicates (compose with Stream.filter) ─────────────────────────

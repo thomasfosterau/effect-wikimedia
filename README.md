@@ -34,7 +34,7 @@ Every namespace is exported from the package root and from its own subpath (`@th
 | `Action`         | The Action API (`/w/api.php`): wikitext, page metadata, search, parse, text settings, a page's item and lead. |
 | `Rest`           | The REST API and Parsoid (`/w/rest.php/v1`): page and revision metadata, rendered HTML.                       |
 | `Commons`        | Commons file URLs and file info.                                                                              |
-| `Wikidata`       | The typed Wikidata item model, `wbgetentities` and `wbsearchentities`.                                        |
+| `Wikidata`       | The typed Wikidata item and lexeme models, `wbgetentities` and `wbsearchentities`.                            |
 | `Sparql`         | Wikidata Query Service (SPARQL) queries with typed result terms.                                              |
 | `Wikitext`       | A pure wikitext parser with a lossless serializer, queries, and views (sections, infoboxes, tables, …).       |
 | `Dumps`          | Wikidata JSON and MediaWiki XML dumps as constant-memory `Stream`s, multistream random access and workers.    |
