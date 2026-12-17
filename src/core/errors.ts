@@ -104,6 +104,21 @@ export class ApiErrorFailure extends Schema.TaggedError<
   info: Schema.Option(Schema.String),
 }) {}
 
+/**
+ * Why a {@link RequestFailed} request failed: the backend in use can't serve
+ * the operation, so nothing was sent. Raised rather than silently falling
+ * back to another backend, such as `Wikidata`'s REST layer for lexemes.
+ */
+export class UnsupportedFailure extends Schema.TaggedError<
+  UnsupportedFailure,
+  { readonly brand: unique symbol }
+>()("UnsupportedFailure", {
+  /** The operation asked for, such as `"getEntities"`. */
+  operation: Schema.String,
+  /** The backend that can't serve it, such as `"rest"`. */
+  backend: Schema.String,
+}) {}
+
 /** The reasons a {@link RequestFailed} carries, told apart by `_tag`. */
 export const RequestFailedReason = Schema.Union([
   HttpStatusFailure,
@@ -111,6 +126,7 @@ export const RequestFailedReason = Schema.Union([
   DecodeFailure,
   TimeoutFailure,
   ApiErrorFailure,
+  UnsupportedFailure,
 ]);
 
 /** The type of {@link RequestFailedReason}. */
@@ -151,6 +167,8 @@ const describeReason: (reason: RequestFailedReason) => string =
       DecodeFailure: ({ cause }) =>
         `wikimedia response did not match the expected shape: ${String(cause)}`,
       TimeoutFailure: ({ millis }) => `request timed out after ${millis} ms`,
+      UnsupportedFailure: ({ operation, backend }) =>
+        `${operation} is not supported by the ${backend} backend`,
       ApiErrorFailure: ({ code, info }) =>
         Option.match(info, {
           onNone: () => `wikimedia API error ${code}`,

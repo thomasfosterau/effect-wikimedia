@@ -339,6 +339,7 @@ const safeDetail = (error: WikimediaError): string =>
         TransportFailure: () => "token endpoint unreachable",
         DecodeFailure: () => "token endpoint answered in an unexpected shape",
         TimeoutFailure: () => "token endpoint timed out",
+        UnsupportedFailure: () => "token endpoint not supported",
       }),
     RateLimited: () => "token endpoint rate-limited the request",
     InvalidRequest: ({ kind }) => `token endpoint request invalid (${kind})`,

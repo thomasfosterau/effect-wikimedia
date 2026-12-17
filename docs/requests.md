@@ -48,6 +48,8 @@ Wikimedia's [API etiquette](https://www.mediawiki.org/wiki/API:Etiquette#Request
 
 A rate-limit, `maxlag` or `ratelimited` answer pauses the whole host, not just the request that received it: until its `Retry-After` has passed, every request to that host waits before it is sent, whichever fiber it comes from. A request whose `maxDelaySeconds` is shorter than the pause left fails with `Core.RateLimited` at once, unsent. Other hosts carry on.
 
+`Wikidata` reads through the Action API by default. Provide `Wikidata.layerRest` to read items and properties from the Wikibase REST API (`/w/rest.php/wikibase/v1`) instead: `Wikidata.getEntity` decodes the same `WikidataItem`, and a `404` is `None`. The REST layer sends no `maxlag`, and fails the reads it can't serve yet (lexemes, `getEntities`, `getLexemes`, `searchEntities`) with an `UnsupportedFailure` reason rather than falling back to the Action API.
+
 Some lookups batch themselves: concurrent `Wikidata.getEntity` calls share `wbgetentities` requests of up to 50 ids, concurrent `Action.getWikibaseItem` calls share requests of up to 50 titles, and concurrent `Action.getLeadExtract` calls share requests of up to 20. Run them under `Effect.forEach(…, { concurrency })` to get the batching.
 
 The client reads the limit once, when its layer is built, and each build has its own slots: build the layer once and share it. Lower the limit (raising it past the default isn't recommended) by providing the reference to the layer:

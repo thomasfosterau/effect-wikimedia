@@ -35,7 +35,7 @@ Every namespace is exported from the package root and from its own subpath (`@th
 | `Rest`           | The REST API and Parsoid (`/w/rest.php/v1`): page and revision metadata, rendered HTML.                       |
 | `Edit`           | Page edits and Wikidata entity edits as an authenticated user, with CSRF tokens and conflict detection.       |
 | `Commons`        | Commons file URLs and file info.                                                                              |
-| `Wikidata`       | The typed Wikidata item and lexeme models, `wbgetentities` and `wbsearchentities`.                            |
+| `Wikidata`       | The typed Wikidata item and lexeme models, `wbgetentities` and `wbsearchentities`, or the Wikibase REST API.  |
 | `EventStreams`   | Wikimedia's change feeds (`recentchange`, `page-create`, …) as a typed `Stream` that resumes after a drop.    |
 | `Sparql`         | Wikidata Query Service (SPARQL) queries with typed result terms.                                              |
 | `Wikitext`       | A pure wikitext parser with a lossless serializer, queries, and views (sections, infoboxes, tables, …).       |

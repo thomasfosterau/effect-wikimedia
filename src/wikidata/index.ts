@@ -89,10 +89,13 @@ export {
   WbGetEntitiesResponse,
 } from "./decode.ts";
 export {
+  Backend,
   getEntities,
   type GetEntitiesOptions,
   getEntity,
   getLexemes,
+  layerAction,
+  layerRest,
   MAX_SEARCH_RESULTS,
   normaliseSearch,
   searchEntities,

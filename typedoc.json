@@ -51,6 +51,8 @@
     "Core.DecodeFailure.__type.brand",
     "Core.TimeoutFailure.brand",
     "Core.TimeoutFailure.__type.brand",
+    "Core.UnsupportedFailure.brand",
+    "Core.UnsupportedFailure.__type.brand",
     "Core.ApiErrorFailure.brand",
     "Core.ApiErrorFailure.__type.brand",
     "Sparql.RowDecodeError.brand",
