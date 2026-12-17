@@ -549,7 +549,7 @@ export const LangString = Schema.TaggedStruct("literal", {
     SchemaTransformation.transform({
       decode: (term) => ({
         value: term.value,
-        language: Option.getOrElse(term.language, () => ""),
+        language: Option.getOrUndefined(term.language) ?? "",
       }),
       encode: ({ value, language }) => ({
         _tag: "literal" as const,

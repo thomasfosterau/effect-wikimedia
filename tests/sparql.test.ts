@@ -87,6 +87,20 @@ layer(servicesLayer)("Sparql.query — LIMIT enforcement", (it) => {
     }),
   );
 
+  it.effect("rejects a query over the length limit", () =>
+    Effect.gen(function* () {
+      const { requests, provideClient } = stubWdqs(yield* fixture);
+      const error = yield* Effect.flip(
+        Sparql.query(`SELECT ?x WHERE { } LIMIT 1 #${"x".repeat(Sparql.MAX_QUERY_LENGTH)}`).pipe(
+          provideClient,
+        ),
+      );
+      assertInstanceOf(error, Core.InvalidRequest);
+      expect(error.kind).toBe("queryLength");
+      expect(requests).toHaveLength(0);
+    }),
+  );
+
   it.effect("rejects a blank query", () =>
     Effect.gen(function* () {
       const { requests, provideClient } = stubWdqs(yield* fixture);
@@ -368,6 +382,21 @@ layer(servicesLayer)("Sparql.queryAs", (it) => {
       expect(error.variable).toEqual(Option.some(variable));
     }),
   );
+
+  it("encodes each term schema back to the term it decodes", () => {
+    const iri = "http://www.wikidata.org/entity/Q42";
+    expect(Schema.encodeSync(Sparql.Iri)(iri)).toEqual({ _tag: "uri", value: iri });
+    expect(
+      Schema.encodeSync(Sparql.EntityIri(Wikidata.ItemId))(Wikidata.ItemId.make("Q42")),
+    ).toEqual({ _tag: "uri", value: iri });
+    expect(Schema.encodeSync(Sparql.Literal(Schema.FiniteFromString))(1.5)).toMatchObject({
+      _tag: "literal",
+      value: "1.5",
+    });
+    expect(
+      Schema.encodeSync(Sparql.LangString)({ value: "Douglas Adams", language: "en" }),
+    ).toMatchObject({ _tag: "literal", value: "Douglas Adams", language: Option.some("en") });
+  });
 
   it.effect("passes the query's own failures through", () =>
     Effect.gen(function* () {
