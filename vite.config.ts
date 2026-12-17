@@ -43,9 +43,11 @@ export default defineConfig({
       // scores. Vitest reads back its own `coverage/.tmp/`, so `coverage/`
       // is left out of the fingerprint or the task would never cache.
       "test:unit": {
-        command: "vp test run --coverage",
+        command: "vp test run --coverage --project unit",
         cache: { input: [{ auto: true }, "!coverage/**"] },
       },
+      // The parser's linear-growth floors (tests/*.perf.ts), uninstrumented.
+      "test:perf": "vp test run --project perf",
       // Type-checks tests/dist-consumer/ against the emitted declarations,
       // under both TS 7 (`tsc`) and TS 6 (`tsc6`).
       "check:dist": {
@@ -106,6 +108,7 @@ export default defineConfig({
           "vp run check",
           "vp run fallow",
           "vp run test:unit",
+          "vp run test:perf",
           "vp run fallow:health",
           "vp run build",
           "vp run check:dist",
@@ -117,7 +120,7 @@ export default defineConfig({
       // The `latest` CI leg: only what runs on Node, so the Node-independent
       // gates run once (create's docs/testing.md).
       "ci:node": {
-        command: "vp run test:unit && vp run build && vp run check:dist",
+        command: "vp run test:unit && vp run test:perf && vp run build && vp run check:dist",
         cache: false,
       },
     },
@@ -257,8 +260,12 @@ export default defineConfig({
   },
 
   test: {
-    include: ["tests/**/*.test.ts"],
     testTimeout: 30_000,
+    projects: [
+      { extends: true, test: { name: "unit", include: ["tests/**/*.test.ts"] } },
+      // Timing tests, kept out of the coverage-instrumented unit run.
+      { extends: true, test: { name: "perf", include: ["tests/**/*.perf.ts"] } },
+    ],
     coverage: {
       provider: "istanbul",
       // `json` writes coverage-final.json for fallow.

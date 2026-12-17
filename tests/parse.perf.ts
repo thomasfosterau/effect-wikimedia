@@ -1,0 +1,169 @@
+/**
+ * Performance floors for the wikitext parser, run by `vp run test:perf`
+ * outside the coverage-instrumented unit suite. Each case parses the same
+ * generator at `n` and `4n` and requires the time to grow about linearly
+ * (≈ 4×; quadratic would be ≈ 16×), so a slow or contended runner, which
+ * slows both runs alike, cannot fail it. Absolute timings are logged, not
+ * asserted.
+ *
+ * @module tests/parse.perf
+ */
+
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Arr from "effect/Array";
+import * as Console from "effect/Console";
+import * as Effect from "effect/Effect";
+import { it, layer } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
+import { parse, serialize } from "../src/wikitext/index.ts";
+import { readFixture } from "./helpers/fixtures.ts";
+
+/** The best of `runs` timings of `run`, in ms, after `warmups` untimed runs (a JIT warm-up). */
+function bestTime(run: () => void, warmups: number, runs: number): number {
+  Arr.makeBy(warmups, run);
+  return Math.min(
+    ...Arr.makeBy(runs, () => {
+      const t0 = performance.now();
+      run();
+      return performance.now() - t0;
+    }),
+  );
+}
+
+/** The best of `runs` timed parses of `src`, in ms, after a JIT warm-up. */
+function bestParseTime(src: string, runs = 10): number {
+  return bestTime(() => parse(src), 3, runs);
+}
+
+/** Linear growth makes the ratio about 4, quadratic about 16; 8 leaves room for noise. */
+const MAX_GROWTH = 8;
+
+/**
+ * Parses `generate(n)` and `generate(4 * n)`, logs both timings, and fails
+ * when the larger took more than {@link MAX_GROWTH} times as long. Both
+ * inputs must also round-trip.
+ */
+const expectLinear = (name: string, generate: (n: number) => string, n: number) =>
+  Effect.gen(function* () {
+    const small = generate(n);
+    const large = generate(4 * n);
+    const smallTime = bestParseTime(small);
+    const largeTime = bestParseTime(large);
+    const ratio = largeTime / smallTime;
+    yield* Console.log(
+      `[perf] parse ${name}: ${small.length} chars ${smallTime.toFixed(2)} ms, ` +
+        `${large.length} chars ${largeTime.toFixed(2)} ms (×${ratio.toFixed(1)})`,
+    );
+    expect(ratio).toBeLessThan(MAX_GROWTH);
+    expect(serialize(parse(large))).toBe(large);
+  });
+
+layer(NodeServices.layer)("performance floor", (it) => {
+  it.effect("parses a large article in linear time", () =>
+    Effect.gen(function* () {
+      const ada = yield* readFixture("ada-lovelace.txt");
+      yield* expectLinear("a large article", (n) => `${ada}\n`.repeat(n), 60);
+    }),
+  );
+});
+
+/** A one-cell wikitable holding `content`. */
+const tableCell = (content: string): string => `{|\n| ${content}\n|}\n`;
+
+// The table scans step over nested constructs using one linear
+// bracket-matching pass. These guard against that turning quadratic, which
+// recursive descent does on unclosed braces: each failed `{{` rescans the rest
+// of the input (a first attempt that skipped with the parser's own `try*`
+// methods took 84 ms on a fifth of `strayTable`, growing as the square of its
+// length).
+describe("performance floor: wikitables", () => {
+  const row =
+    '|-\n| {{flagicon|FRA}} [[France]] || style="x" | 1<ref>{{cite web|url=http://x|title=y}}</ref>' +
+    ' || {{Infobox\n|a=b\n}}\n! scope="row" | {{abbr|A|B}} !! [[a|b]] <!-- c -->\n';
+  // Long closing runs: matching must consume a run of `}` or `]` in one pass,
+  // not rescan the rest of the run after each 2- or 3-character match.
+  Arr.forEach(
+    [
+      ["a table of templates and citations", (n: number) => `{|\n${row.repeat(n)}|}\n`, 250],
+      [
+        "a table with an unclosed {{ in every row",
+        (n: number) => `{|\n${"|-\n| {{stray a || b\n| c\n".repeat(n)}|}\n`,
+        2000,
+      ],
+      [
+        "a cell holding one long run of { then of }",
+        (n: number) => tableCell(`${"{".repeat(n)}${"}".repeat(n)}`),
+        40_000,
+      ],
+      [
+        "a cell holding one long run of [[ then of ]]",
+        (n: number) => tableCell(`${"[[".repeat(n)}${"]]".repeat(n)}`),
+        20_000,
+      ],
+      [
+        "a cell holding [[{{ runs closed only by }}",
+        (n: number) => tableCell(`${"[[{{".repeat(n)}${"}}".repeat(n)}`),
+        10_000,
+      ],
+    ] as const,
+    ([name, generate, n]) =>
+      it.effect(`parses ${name} in linear time`, () => expectLinear(name, generate, n)),
+  );
+});
+
+/** A wikitable of `rows` rows, each opening its first cell with `cell`. */
+const repeatedCellRows = (cell: string, rows: number): string =>
+  `{|\n${`|-\n| ${cell} || b\n| c\n`.repeat(rows)}|}\n`;
+
+// An unclosed opener whose close is searched for past the region it sits in,
+// or a construct that rescans the rest of the input before failing,
+// costs time quadratic in the number of openers. Each close search is
+// now remembered, and a table, template, argument or wikilink that cannot
+// close fails at once. Before the fix these took 0.4 s to 14 s each; with
+// it, a few tens of ms at most.
+describe("performance floor: unclosed openers", () => {
+  Arr.forEach(
+    [
+      [
+        "a table with an unclosed <!-- in every row",
+        (n: number) => repeatedCellRows("<!-- x", n),
+        8000,
+      ],
+      [
+        "a table with an unclosed <ref> in every row",
+        (n: number) => repeatedCellRows("<ref>x", n),
+        12_000,
+      ],
+      ["a page of unclosed <ref> lines", (n: number) => "<ref>x\n".repeat(n), 20_000],
+      ["a page of unclosed {| lines", (n: number) => "{|\n".repeat(n), 13_334],
+      ["a page of unclosed {| and {{ lines", (n: number) => "{|\n| {{\n".repeat(n), 5000],
+      ["a page of unclosed [[ lines", (n: number) => "[[\n".repeat(n), 13_334],
+    ] as const,
+    ([name, generate, n]) =>
+      it.effect(`parses ${name} in linear time`, () => expectLinear(name, generate, n)),
+  );
+});
+
+// Openers that do close, but only at the very end of the page: each
+// opener nests the next, up to the parser's depth limit, and once the
+// innermost has failed every enclosing one walked the rest of the page again,
+// so the openers failed in time quadratic in their number. Before the fix
+// these took 0.5 s to 8 s each on a developer machine (the last over a
+// minute on a loaded one); with it, a few ms each.
+describe("performance floor: openers closed only at the page end", () => {
+  Arr.forEach(
+    [
+      ["a page of {| lines closed by one |}", (n: number) => `${"{|\n".repeat(n)}|}\n`, 8000],
+      ["a page of {{ lines closed by one }}", (n: number) => `${"{{\n".repeat(n)}}}`, 4000],
+      ["a page of {{{ lines closed by one }}}", (n: number) => `${"{{{\n".repeat(n)}}}}`, 4000],
+      ["a page of [[ lines closed by one ]]", (n: number) => `${"[[\n".repeat(n)}]]`, 4000],
+      [
+        "a page of {| and {{ lines closed at its end",
+        (n: number) => `${"{|\n| {{\n".repeat(n)}|}\n}}`,
+        2000,
+      ],
+    ] as const,
+    ([name, generate, n]) =>
+      it.effect(`parses ${name} in linear time`, () => expectLinear(name, generate, n)),
+  );
+});
