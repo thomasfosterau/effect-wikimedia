@@ -484,15 +484,11 @@ const pauseHost = (gate: HostGate, error: WikimediaError): Effect.Effect<void> =
  * attempt to it, from any fiber, waits out the server's `Retry-After` before
  * it is sent, rather than only the attempt that received it.
  */
-const send = <A, R>(
-  attempt: Effect.Effect<A, WikimediaError, R>,
-  gate: HostGate,
-  retry?: RetryOptions,
-): Effect.Effect<A, WikimediaError, R> =>
+/** `effect`, failing with a {@link TimeoutFailure} once {@link RequestTimeout} passes. */
+const withRequestTimeout = <A, R>(effect: Effect.Effect<A, WikimediaError, R>) =>
   Effect.gen(function* () {
     const timeout = Duration.fromInputUnsafe(yield* RequestTimeout);
-    const policy = retry ?? (yield* RetryPolicy);
-    const timed = attempt.pipe(
+    return yield* effect.pipe(
       Effect.timeoutOrElse({
         duration: timeout,
         orElse: () =>
@@ -502,6 +498,17 @@ const send = <A, R>(
             }),
           ),
       }),
+    );
+  });
+
+const send = <A, R>(
+  attempt: Effect.Effect<A, WikimediaError, R>,
+  gate: HostGate,
+  retry?: RetryOptions,
+): Effect.Effect<A, WikimediaError, R> =>
+  Effect.gen(function* () {
+    const policy = retry ?? (yield* RetryPolicy);
+    const timed = withRequestTimeout(attempt).pipe(
       Effect.withSpan("WikimediaClient.attempt"),
       Effect.tapError((error) => pauseHost(gate, error)),
     );
@@ -736,17 +743,7 @@ const makeWikimediaClient = Effect.fnUntraced(function* () {
       Effect.gen(function* () {
         const valid = yield* validated(request);
         const call: Call = { auth: Option.none(), form: Option.none(), sensitive: false };
-        const timeout = Duration.fromInputUnsafe(yield* RequestTimeout);
-        const response = yield* respond(valid, call, headers).pipe(
-          Effect.timeoutOrElse({
-            duration: timeout,
-            orElse: () =>
-              Effect.fail(
-                new RequestFailed({
-                  reason: new TimeoutFailure({ millis: Duration.toMillis(timeout) }),
-                }),
-              ),
-          }),
+        const response = yield* withRequestTimeout(respond(valid, call, headers)).pipe(
           Effect.withSpan("WikimediaClient.connect"),
         );
         return Stream.mapError(response.stream, (error) => fromHttpClientError(error, false));
