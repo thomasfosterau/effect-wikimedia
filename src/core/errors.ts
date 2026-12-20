@@ -12,9 +12,10 @@ export class InvalidRequest extends Schema.TaggedError<
 >()("InvalidRequest", {
   /**
    * Which input was rejected. This package uses `"host"` (a host outside the
-   * Wikimedia families {@link normaliseWikimediaHost} accepts), `"title"` and
-   * `"filename"` (a page title or Commons filename {@link normaliseTitle}
-   * rejects), `"revisionId"` (not a positive integer), `"entityId"` (not a
+   * Wikimedia families {@link normaliseWikimediaHost} accepts), `"path"` (an
+   * unsafe WikimediaRequest path), `"title"` and `"filename"` (a page title or
+   * Commons filename {@link normaliseTitle} rejects), `"revisionId"` (not a
+   * positive integer), `"entityId"` (not a
    * Wikidata entity id), `"lexemeId"` (not a Wikidata lexeme id), `"query"` (a blank search or SPARQL query),
    * `"language"` and `"type"` (a malformed language code or entity type
    * for a Wikidata search), `"queryLength"` (a SPARQL query over the length limit) and
