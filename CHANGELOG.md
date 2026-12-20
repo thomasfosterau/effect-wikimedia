@@ -1,5 +1,31 @@
 # @thomasfosterau/effect-wikimedia
 
+## 0.14.0
+
+### Minor Changes
+
+- 4769ef3: List pages with continuation: `Action.query` streams every page of an `action=query` request, following MediaWiki's `continue` protocol lazily and up to `maxRequests` requests (50 by default), and `Action.queryOnce` reads one page. Only continuation keys (`…continue`, `…offset`) pass from an answer into the next request, and reserved parameters (`action`, `format`, `origin`, `maxlag`, …) fail with `InvalidRequest`. Typed listings on top: `categoryMembers`, `backlinks`, `allPages`, `revisions` and `recentChanges`.
+- 1fd91b9: Add authenticated and POST requests. `Core.WikimediaClient` gains `postForm`, which sends a form body. A `WikimediaRequest` with `auth: "user"` is sent with a bearer token from the new `Core.WikimediaAuth` service: `layerStatic(token)` for a fixed token, or `layerOAuth2({ host, clientId, clientSecret, refreshToken })` for tokens from a MediaWiki OAuth 2 provider, refreshed when they expire or are refused. On the Action API it carries `assert=user` instead of `origin=*`. `Core.WikimediaError` gains `Core.AuthFailed`, so an exhaustive match on it needs a new case. Anonymous requests are unchanged.
+- f0b14c8: Add optional conditional response caching to `Core`. The new `Core.WikimediaCache` service has bounded in-memory and Effect `KeyValueStore` layers. Anonymous GET responses carrying `ETag` or `Last-Modified` can be revalidated with `If-None-Match` and `If-Modified-Since`, with `304` answers replayed through the normal decoders. `WikimediaRequest` gains `cache` and `cacheMaxAgeSeconds` for freshness, forced revalidation and `no-store` bypasses. Authenticated requests, POSTs, streams and responses without validators are never cached; behavior without a cache layer is unchanged.
+- 25c392c: Write to wikis with the new `Edit` namespace (`@thomasfosterau/effect-wikimedia/Edit`), as the user in `Core.WikimediaAuth`: `Edit.page` replaces a page's text (`action=edit`) and `Edit.entity` applies an `EntityChange` (labels, descriptions, aliases, and statements to add, change or remove) to a Wikidata entity (`wbeditentity`). Both send the base revision and fail with `EditConflict` when the page or entity changed since; the CSRF token travels in the POST body and is fetched again once on `badtoken`. Edits are retried only after a `maxlag` or `ratelimited` answer. `Edit.csrfToken` fetches a token for other writes, and `Edit.encodeEntityChange` gives the `wbeditentity` JSON.
+- f412a57: Add the `EventStreams` namespace: Wikimedia's change feeds (`recentchange`, `revision-create`, `page-create`, `page-move`) as a `Stream` of typed events that reconnects and resumes with `Last-Event-ID`. `Core.WikimediaClient` gains `getStream`, a streaming GET; a hand-written `WikimediaClient` stub needs the new member.
+- e42a7af: `Sparql.query` sends a query whose percent-encoded form is longer than `Sparql.MAX_GET_QUERY_LENGTH` (2,000 characters) as a URL-encoded POST, as the SPARQL 1.1 Protocol allows, and a shorter one as a GET as before. `QueryOptions.method` (`"auto"`, `"get"` or `"post"`) chooses for you.
+
+  `Sparql.queryAs(sparql, row)` runs a query and decodes each row through a schema built from the new term schemas: `Sparql.Iri`, `Sparql.EntityIri(id, prefix?)` (for example `Sparql.EntityIri(Wikidata.ItemId)`), `Sparql.Literal(schema)` and `Sparql.LangString`. The first row that doesn't decode fails with `Sparql.RowDecodeError`, which names the row's index and the variable.
+
+- 7567fd2: Read Wikidata lexemes with their lemmas, forms and senses: `Wikidata.getLexemes`, `decodeLexeme`, `normaliseLexemes` and the `WikidataLexeme`, `LexemeForm` and `LexemeSense` models, and `Dumps.lexemeRecords`, `decodeLexemeLine` and `onlyLexemes` for the lexeme dump. Lexeme form and sense ids parse as `FormId` and `SenseId` (`parseFormId`, `parseSenseId`, `parseEntityValueId`).
+
+  Breaking: an entity-valued statement that points at a lexeme form or sense (`L7-F4`, `L7-S1`) now decodes to a `wikibase-entityid` value instead of an `unknown` one, so `WikibaseEntityIdValue.id` widens from `EntityId` to `EntityValueId`. Code that assigns it to an `EntityId` should narrow it with `parseEntityId` first.
+
+- f39ec82: `Wikidata` can read through the Wikibase REST API: provide `Wikidata.layerRest` (or set `Wikidata.Backend`) and `Wikidata.getEntity` fetches items and properties from `/w/rest.php/wikibase/v1`, decoding into the same `WikidataItem` model as the Action API. `Wikidata.layerAction` is the default. Reads the REST API can't serve yet (lexemes, `getEntities`, `getLexemes`, `searchEntities`) fail on the REST layer with `Core.RequestFailed` and the new `Core.UnsupportedFailure` reason, rather than falling back.
+- 5b754c2: Read Wiktionary as Wiktextract JSONL (kaikki.org): `Dumps.wiktextractRecords`, `decodeWiktextractLine`, `decodeWiktextractEntry` and `onlyWiktextractEntries` decode each line into a typed `WiktextractEntry` with its etymology templates, senses and quotations (with the term's bold offsets), pronunciations, forms, related terms and translations.
+
+### Patch Changes
+
+- 105650c: Type-check the package with `noUncheckedIndexedAccess`: every positional read in the wikitext parser and the test client now handles a missing element, and `tests/dist-consumer` checks the declarations under the flag too.
+- 169829c: Validate `Core.WikimediaRequest.path` before constructing request URLs, rejecting authority-override payloads, backslashes and control characters. `Core.WikimediaClient` now refuses HTTP redirects instead of following them, so requests and credentials cannot leave the validated Wikimedia host through a redirect.
+- aee9b29: Split the `Action`, `Core` and `Wikidata` modules into directories, one file per concern. The public API and the `./Action`, `./Core` and `./Wikidata` subpaths are unchanged; `Dumps` now imports only the Wikidata entity model and reader.
+
 ## 0.13.0
 
 ### Minor Changes
