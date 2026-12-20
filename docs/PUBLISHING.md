@@ -21,7 +21,28 @@ The package stays on 0.x. 1.0.0 was published in error and unpublished, and npm 
 
 ## One-time owner setup
 
-1. A trusted publisher needs an existing package. To publish a version by hand (a bootstrap), from a clean `trunk`: `vp install --frozen-lockfile`, `vp run release:dry-run`, then `vp run release`, then `git push origin --tags`.
+1. For a package not yet on npm, follow **First publish / new package** below.
 2. On npmjs.com, for `@thomasfosterau/effect-wikimedia`: Settings → Trusted Publisher → GitHub Actions, repository `thomasfosterau/effect-wikimedia`, workflow `release.yml`, environment `release`.
 3. Repository settings → Environments → `release`: deployments from `trunk` only; the owner as a required reviewer.
 4. Settings → Actions → General: allow GitHub Actions to create and approve pull requests.
+
+## First publish / new package
+
+npm can attach a Trusted Publisher only to a package that already exists. Check out the Version Packages PR head and confirm which package versions are absent from npm. Use the repository-pinned pnpm through `vp` for installation, building and packing; use the npm CLI only for login, tarball publication and logout. Publish **only the unpublished package(s)**. Do not use the release task for this manual step: it can publish other unpublished packages and create local tags.
+
+```sh
+vp install --frozen-lockfile
+vp run build
+PACK_DIR="$PWD/.first-publish"
+mkdir -p "$PACK_DIR"
+vp pm pack --pack-destination "$PACK_DIR"
+npm login
+npm publish "$PACK_DIR/<tarball>" --access public
+npm logout
+```
+
+Replace `<tarball>` with the filename printed by `vp pm pack`. Run these commands only while `@thomasfosterau/effect-wikimedia` at the Version Packages PR version is absent from npm; never republish a version already on npm.
+
+Do not push local tags, including with `git push origin --tags`. After the Version Packages PR merges, the release workflow skips versions already on npm and creates the tags and GitHub releases.
+
+After the first publish creates the npm package, configure its Trusted Publisher on npmjs.com for GitHub Actions: repository `thomasfosterau/effect-wikimedia`, workflow `release.yml`, environment `release`. Under **Allowed actions**, enable **Allow `npm publish` / Direct publishing**. npm defaults new Trusted Publishers to staged publishing only; without this setting, the release workflow fails with `403 OIDC permission denied for this action`. Configure the Trusted Publisher within 2 days of running the release workflow so it does not expire; a new unused binding expires after 2 days.
