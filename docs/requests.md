@@ -34,6 +34,34 @@ A `429` or `503` response, or an Action API `maxlag` or `ratelimited` error body
 
 Each attempt (the request and reading its body) has a time limit, `Core.RequestTimeout`, 2 minutes by default. An attempt that runs over fails as `Core.RequestFailed` with a `TimeoutFailure` reason and isn't retried. Every other `RequestFailed` names its reason too: `HttpStatusFailure` (with the `status`), `TransportFailure`, `DecodeFailure` or `ApiErrorFailure`. Recover from one with `Effect.catchReason("RequestFailed", "HttpStatusFailure", …)`.
 
+## Conditional requests and response cache
+
+Response caching is opt-in. Without a `Core.WikimediaCache` layer, requests are unchanged. Provide `Core.WikimediaCache.layerMemory({ capacity })` alongside the client to cache anonymous GET responses that carry an `ETag` or `Last-Modified` header:
+
+```ts
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { Action, Core } from "@thomasfosterau/effect-wikimedia";
+
+const page = Action.getWikitext("en.wikipedia.org", "Douglas Adams").pipe(
+  Effect.provide(
+    Layer.merge(Core.wikimediaLayer, Core.WikimediaCache.layerMemory({ capacity: 128 })),
+  ),
+);
+```
+
+A repeated request sends `If-None-Match` and/or `If-Modified-Since` from the cached response. A `304` answer replays the cached status, headers and body through the normal JSON or text decoder; a `200` answer replaces the cached response when it carries validators. Responses without either validator, Action API error bodies and bodies that fail schema decoding are not stored.
+
+By default an entry is immediately stale, so every repeat revalidates. For calls made directly through `Core.WikimediaClient`, `WikimediaRequest` accepts:
+
+- `cacheMaxAgeSeconds`: serve an entry without network while its age is below this limit, then revalidate it. The default is `0`.
+- `cache: "revalidate"`: send validators and revalidate even within that limit.
+- `cache: "no-store"`: bypass cache reads and writes and send no conditional headers.
+
+Authenticated requests, including requests whose transformed outgoing headers carry `Authorization`, POSTs and streams never use the cache. Cache keys contain the host, path and sorted query parameters, and exclude the User-Agent and cache settings.
+
+`Core.WikimediaCache.layerKeyValueStore` stores the same entries through Effect's `KeyValueStore`, so a file, Redis, browser or other persistent backend can survive restarts. Provide the `KeyValueStore` to that layer with `Layer.provide` or `Layer.provideMerge`. Entries use a package-specific key prefix; storage failures and malformed entries are treated as misses, and failed writes are ignored so the cache cannot prevent a network request.
+
 ## Action API errors and warnings
 
 The Action API reports most failures as HTTP `200` with an `{ "error": { "code", "info" } }` body. Apart from `maxlag` and `ratelimited` (above), every such body fails as `Core.RequestFailed` with an `ApiErrorFailure` reason carrying the `code` and the trimmed, length-capped `info` (an `Option`): `readapidenied`, `badvalue`, `internal_api_error_DBQueryError`, Wikibase's `param-illegal` and so on. A surface function succeeds with `None` only where its endpoint uses an error code to say the page or entity doesn't exist: `missingtitle` / `invalidtitle` for `Action.parsePage` and `Action.getPageMetadata`, and `no-such-entity` for `Wikidata.getEntity` and `Wikidata.getEntities` (a batch Wikibase rejects that way is sent again one id at a time, so the other ids still resolve). `Core.absentOnApiError(codes)` does the same for your own `getJson` calls.

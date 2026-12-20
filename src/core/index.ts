@@ -37,6 +37,7 @@
  * @module
  */
 
+export { type CachedResponse, WikimediaCache, type WikimediaCacheMode } from "./cache.ts";
 export { DEFAULT_MAXLAG_SECONDS, USER_AGENT, UserAgent, userAgentFromConfig } from "./identity.ts";
 export {
   ApiErrorFailure,
