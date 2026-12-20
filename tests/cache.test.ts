@@ -1,4 +1,5 @@
 import { it } from "@effect/vitest";
+import { assertInstanceOf } from "@effect/vitest/utils";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -239,7 +240,7 @@ describe("WikimediaCache", () => {
     Effect.gen(function* () {
       const seen: Request[] = [];
       const cache = spiedCache();
-      const request = { ...probeRequest(), auth: "user" } as const;
+      const authenticatedRequest = { ...probeRequest(), auth: "user" } as const;
       const layer = Layer.merge(
         recording(
           {
@@ -255,9 +256,9 @@ describe("WikimediaCache", () => {
           Core.WikimediaAuth.layerStatic(Redacted.make("secret"), { crossorigin: false }),
         ),
       );
-      const results = yield* Effect.all([get(request), get(request)], { concurrency: 1 }).pipe(
-        provideLayer(layer),
-      );
+      const results = yield* Effect.all([get(authenticatedRequest), get(authenticatedRequest)], {
+        concurrency: 1,
+      }).pipe(provideLayer(layer));
       expect(results).toEqual([{ value: "one" }, { value: "two" }]);
       expect(cache.reads).toEqual([]);
       expect(cache.writes).toEqual([]);
@@ -282,7 +283,7 @@ describe("WikimediaCache", () => {
           storedAt: yield* Clock.currentTimeMillis,
         };
         const cacheLayer = Layer.succeed(Core.WikimediaCache)({
-          get: () => Effect.succeed(Option.some(cached)),
+          get: () => Effect.succeedSome(cached),
           set: (_key, value) =>
             Effect.sync(() => {
               writes.push(value);
@@ -372,7 +373,7 @@ describe("WikimediaCache", () => {
     const seen: Request[] = [];
     return Effect.gen(function* () {
       const failure = yield* Effect.flip(get(probeRequest()));
-      expect(failure._tag).toBe("RequestFailed");
+      assertInstanceOf(failure, Core.RequestFailed);
       const second = yield* get(probeRequest());
       const third = yield* get(probeRequest());
       expect([second, third]).toEqual([{ value: "ok" }, { value: "ok" }]);
@@ -402,7 +403,7 @@ describe("WikimediaCache", () => {
     const seen: Request[] = [];
     return Effect.gen(function* () {
       const failure = yield* Effect.flip(get(probeRequest()));
-      expect(failure._tag).toBe("RequestFailed");
+      assertInstanceOf(failure, Core.RequestFailed);
       const second = yield* get(probeRequest());
       const third = yield* get(probeRequest());
       expect([second, third]).toEqual([{ value: "ok" }, { value: "ok" }]);
@@ -445,7 +446,7 @@ describe("WikimediaCache", () => {
       const failure = yield* Effect.flip(
         get(probeRequest()).pipe(provideLayer(Layer.merge(clientLayer, cache.layer))),
       );
-      expect(failure._tag).toBe("RequestFailed");
+      assertInstanceOf(failure, Core.RequestFailed);
       expect(cache.writes).toEqual([]);
     }),
   );

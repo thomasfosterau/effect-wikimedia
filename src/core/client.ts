@@ -10,6 +10,7 @@ import * as MutableHashSet from "effect/MutableHashSet";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as MutableRef from "effect/MutableRef";
 import * as Option from "effect/Option";
+import * as Order from "effect/Order";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Redacted from "effect/Redacted";
@@ -18,6 +19,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 import * as Stream from "effect/Stream";
+import * as Str from "effect/String";
 import {
   FetchHttpClient,
   Headers,
@@ -605,7 +607,11 @@ interface ResolvedResponse {
 
 const cacheKey = (request: WikimediaRequest): string => {
   const url = new URL(buildUrl(request, Option.none()));
-  url.searchParams.sort();
+  const params = Arr.sort(
+    Array.from(url.searchParams.entries()),
+    Order.Tuple([Order.String, Order.String]),
+  );
+  url.search = new URLSearchParams(params).toString();
   return url.toString();
 };
 
@@ -624,14 +630,20 @@ const representationHeaders = (headers: Headers.Headers): Readonly<Record<string
 const hasValidators = (headers: Readonly<Record<string, string>>): boolean =>
   headers.etag !== undefined || headers["last-modified"] !== undefined;
 
-const conditionalHeaders = (cached: CachedResponse): Readonly<Record<string, string>> => {
-  const headers: Record<string, string> = {};
-  const etag = cached.headers.etag;
-  const lastModified = cached.headers["last-modified"];
-  if (etag !== undefined) headers["if-none-match"] = etag;
-  if (lastModified !== undefined) headers["if-modified-since"] = lastModified;
-  return headers;
-};
+const conditionalHeaders = (cached: CachedResponse) =>
+  R.fromEntries(
+    Arr.filterMap(
+      [
+        ["if-none-match", cached.headers.etag],
+        ["if-modified-since", cached.headers["last-modified"]],
+      ] as const,
+      ([name, value]) =>
+        Result.fromOption(
+          Option.map(Option.fromUndefinedOr(value), (present) => [name, present] as const),
+          () => undefined,
+        ),
+    ),
+  );
 
 const replayResponse = (
   request: HttpClientRequest.HttpClientRequest,
@@ -640,7 +652,7 @@ const replayResponse = (
   HttpClientResponse.fromWeb(
     request,
     new Response(
-      cached.body.length === 0 && [204, 205, 304].includes(cached.status) ? null : cached.body,
+      Str.isEmpty(cached.body) && [204, 205, 304].includes(cached.status) ? null : cached.body,
       { status: cached.status, headers: cached.headers },
     ),
   );
