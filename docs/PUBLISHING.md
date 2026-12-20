@@ -6,7 +6,10 @@
 
 1. A PR with a changeset merges into `trunk`.
 2. The Release workflow ([release.yml](../.github/workflows/release.yml)) opens or updates the `chore: version packages` PR, which bumps the version and writes `CHANGELOG.md`.
-3. Merging it publishes from the `release` environment. The job runs `vp run release`, a `vite.config.ts` task (there is no publish script): the build, `vp run check:dist`, then `vp pm publish -r --access public --no-git-checks -- --ignore-scripts` (pnpm skips a version npm already has and does the OIDC exchange itself), then `changeset git-tag`, which tags the version and reports the tag to the Changesets action; the action pushes it and creates the GitHub release. A failed publish stops before tagging.
+3. Merging that PR runs three isolated jobs:
+   - **Build** (`contents: read`, no `id-token`) installs with `--ignore-scripts` and no cache, runs the existing build/dist checks, and uses `changesets/action/pack` to emit tarballs plus `publish-plan.json` with SHA-256 integrity metadata. It publishes nothing unless the commit is the merge of the `chore: version packages` PR.
+   - **Publish** (the protected `release` environment, `contents: read` and `id-token: write`) installs nothing, downloads the artifact into a fresh temporary directory, verifies every tarball and its package name/version, then publishes those exact tarballs with `vp pm publish --ignore-scripts`.
+   - **Tag** (`contents: write`, no `id-token`) runs only after publishing succeeds and pushes the Changesets tags and GitHub releases.
 
 `vp run release:dry-run` builds, checks and lists what would be published, without publishing or tagging.
 
@@ -20,5 +23,5 @@ The package stays on 0.x. 1.0.0 was published in error and unpublished, and npm 
 
 1. A trusted publisher needs an existing package. To publish a version by hand (a bootstrap), from a clean `trunk`: `vp install --frozen-lockfile`, `vp run release:dry-run`, then `vp run release`, then `git push origin --tags`.
 2. On npmjs.com, for `@thomasfosterau/effect-wikimedia`: Settings → Trusted Publisher → GitHub Actions, repository `thomasfosterau/effect-wikimedia`, workflow `release.yml`, environment `release`.
-3. Repository settings → Environments → `release`: deployments from `trunk` only; no required reviewers (merging the version PR is the approval).
+3. Repository settings → Environments → `release`: deployments from `trunk` only; the owner as a required reviewer.
 4. Settings → Actions → General: allow GitHub Actions to create and approve pull requests.
