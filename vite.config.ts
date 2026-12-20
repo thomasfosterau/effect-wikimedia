@@ -95,6 +95,10 @@ export default defineConfig({
         dependsOn: ["check:dist"],
         cache: false,
       },
+      "release:tag": {
+        command: "changeset git-tag",
+        cache: false,
+      },
       // What `release` would publish, without publishing or tagging.
       "release:dry-run": {
         command: "vp pm publish -r --access public --dry-run --no-git-checks -- --ignore-scripts",
@@ -199,6 +203,29 @@ export default defineConfig({
       ],
     },
     overrides: [
+      {
+        files: ["scripts/verify-release-artifact.ts"],
+        rules: {
+          "effect/avoid-direct-json": "off",
+          "effect/avoid-native-fetch": "off",
+          "effect/avoid-native-object-helpers": "off",
+          "effect/avoid-node-imports": "off",
+          "effect/avoid-process-env": "off",
+          "effect/avoid-sync-fs": "off",
+          "effect/avoid-try-catch": "off",
+          "effect/avoid-untagged-errors": "off",
+          "effect/casting-awareness": "off",
+          "effect/imperative-loops": "off",
+          "effect/no-length-comparison": "off",
+          "effect/prefer-arr-match": "off",
+          "effect/prefer-option-over-null": "off",
+          "effect/use-command-executor-service": "off",
+          "effect/use-console-service": "off",
+          "effect/use-filesystem-service": "off",
+          "effect/use-path-service": "off",
+          "typescript/no-unsafe-type-assertion": "off",
+        },
+      },
       // The one Node-only module: it adapts Node read streams and
       // decompressors into a `Stream<Uint8Array>`.
       {
