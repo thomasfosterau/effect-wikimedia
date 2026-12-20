@@ -29,9 +29,7 @@ const isTarballMetadata = (value: unknown): value is TarballMetadata =>
 
 const isRelease = (value: unknown): value is Release =>
   isRecord(value) &&
-  typeof value.kind === "string" &&
-  typeof value.name === "string" &&
-  typeof value.version === "string" &&
+  ["kind", "name", "version"].every((field) => typeof value[field] === "string") &&
   (value.tarball === undefined || isTarballMetadata(value.tarball));
 
 const isPublishPlan = (value: unknown): value is PublishPlan =>
