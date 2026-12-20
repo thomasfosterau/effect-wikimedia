@@ -125,10 +125,13 @@ const requestUrl = (request: WikimediaRequest): URL =>
   new URL(`https://${request.host}${request.path}`);
 
 const hasInvalidPathCharacters = (path: string): boolean =>
-  Arr.some([...path], (character) => {
-    const code = character.charCodeAt(0);
-    return character === "\\" || code < 0x20 || code === 0x7f;
-  });
+  Arr.some(
+    Array.from({ length: path.length }, (_, index) => index),
+    (index) => {
+      const code = path.charCodeAt(index);
+      return code === 0x5c || code < 0x20 || code === 0x7f;
+    },
+  );
 
 /** Whether `request` targets the Action API (`/w/api.php`). */
 const isActionApi = (request: WikimediaRequest): boolean =>
