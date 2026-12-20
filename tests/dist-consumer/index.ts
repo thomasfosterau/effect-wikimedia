@@ -12,6 +12,7 @@
 import type * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
 import type * as Option from "effect/Option";
+import type * as KeyValueStore from "effect/persistence/KeyValueStore";
 import type * as Stream from "effect/Stream";
 import type { HttpClient } from "effect/http";
 
@@ -55,6 +56,17 @@ assert<
   >
 >();
 assert<Equals<typeof Core.WikimediaClient.layerFetch, Layer.Layer<Core.WikimediaClient>>>();
+assert<
+  Equals<ReturnType<typeof Core.WikimediaCache.layerMemory>, Layer.Layer<Core.WikimediaCache>>
+>();
+assert<
+  Equals<
+    typeof Core.WikimediaCache.layerKeyValueStore,
+    Layer.Layer<Core.WikimediaCache, never, KeyValueStore.KeyValueStore>
+  >
+>();
+assert<Equals<Core.WikimediaCacheMode, "default" | "no-store" | "revalidate">>();
+assert<Equals<Core.CachedResponse["storedAt"], number>>();
 assert<
   Equals<ReturnType<typeof Core.WikimediaClient.layerTest>, Layer.Layer<Core.WikimediaClient>>
 >();

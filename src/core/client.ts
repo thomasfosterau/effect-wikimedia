@@ -10,21 +10,26 @@ import * as MutableHashSet from "effect/MutableHashSet";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as MutableRef from "effect/MutableRef";
 import * as Option from "effect/Option";
+import * as Order from "effect/Order";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Redacted from "effect/Redacted";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 import * as Stream from "effect/Stream";
+import * as Str from "effect/String";
 import {
   FetchHttpClient,
   Headers,
   HttpClient,
   HttpClientRequest,
+  HttpClientResponse,
   type HttpClientError,
 } from "effect/http";
 import { normaliseWikimediaHost } from "./addressing.ts";
+import { type CachedResponse, WikimediaCache, type WikimediaCacheMode } from "./cache.ts";
 import {
   AuthFailed,
   DecodeFailure,
@@ -112,6 +117,19 @@ export interface WikimediaRequest {
    * (`"rejected"`).
    */
   readonly auth?: "anonymous" | "user";
+  /**
+   * How an anonymous GET uses a {@link WikimediaCache} in context. `"default"`
+   * serves a fresh entry or revalidates a stale one, `"revalidate"` always
+   * revalidates, and `"no-store"` bypasses both reads and writes. Defaults to
+   * `"default"`. Authenticated requests, POSTs and streams always bypass it.
+   */
+  readonly cache?: WikimediaCacheMode;
+  /**
+   * How long a cached response stays fresh in seconds when
+   * {@link WikimediaRequest.cache} is `"default"`. Defaults to `0`, so repeated
+   * requests revalidate instead of being served directly from the cache.
+   */
+  readonly cacheMaxAgeSeconds?: number;
 }
 
 /** What an authenticated request adds to its Action API query string. */
@@ -546,12 +564,217 @@ const send = <A, R>(
     );
   });
 
+/** The cache state for one anonymous GET. */
+interface CacheCall {
+  readonly service: WikimediaCache["Service"];
+  readonly key: string;
+  readonly cached: Option.Option<CachedResponse>;
+  readonly fresh: Option.Option<CachedResponse>;
+}
+
 /** How one request is sent: its credentials, its form body, and whether its errors must drop the request. */
 interface Call {
   readonly auth: Option.Option<WikimediaAuth["Service"]>;
   readonly form: Option.Option<Readonly<Record<string, string>>>;
   readonly sensitive: boolean;
+  readonly cache: Option.Option<CacheCall>;
 }
+
+interface RequestCache {
+  readonly headers: Readonly<Record<string, string>>;
+  readonly cache: Option.Option<CacheCall>;
+  readonly fresh: Option.Option<CachedResponse>;
+  readonly revalidating: Option.Option<CachedResponse>;
+}
+
+interface ProcessedResponse {
+  readonly response: HttpClientResponse.HttpClientResponse;
+  readonly request: HttpClientRequest.HttpClientRequest;
+  readonly cache: Option.Option<CacheCall>;
+  readonly revalidating: Option.Option<CachedResponse>;
+  readonly fresh: boolean;
+}
+
+interface PendingCache {
+  readonly cache: CacheCall;
+  readonly value: CachedResponse;
+}
+
+interface ResolvedResponse {
+  readonly response: HttpClientResponse.HttpClientResponse;
+  readonly pending: Option.Option<PendingCache>;
+}
+
+const cacheKey = (request: WikimediaRequest): string => {
+  const url = new URL(buildUrl(request, Option.none()));
+  const params = Arr.sort(
+    Array.from(url.searchParams.entries()),
+    Order.Tuple([Order.String, Order.String]),
+  );
+  url.search = new URLSearchParams(params).toString();
+  return url.toString();
+};
+
+const REPRESENTATION_HEADERS = ["content-type", "etag", "last-modified"] as const;
+
+const representationHeaders = (headers: Headers.Headers): Readonly<Record<string, string>> =>
+  R.fromEntries(
+    Arr.filterMap(REPRESENTATION_HEADERS, (name) =>
+      Result.fromOption(
+        Option.map(Headers.get(headers, name), (value) => [name, value] as const),
+        () => undefined,
+      ),
+    ),
+  );
+
+const hasValidators = (headers: Readonly<Record<string, string>>): boolean =>
+  headers.etag !== undefined || headers["last-modified"] !== undefined;
+
+const conditionalHeaders = (cached: CachedResponse) =>
+  R.fromEntries(
+    Arr.filterMap(
+      [
+        ["if-none-match", cached.headers.etag],
+        ["if-modified-since", cached.headers["last-modified"]],
+      ] as const,
+      ([name, value]) =>
+        Result.fromOption(
+          Option.map(Option.fromUndefinedOr(value), (present) => [name, present] as const),
+          () => undefined,
+        ),
+    ),
+  );
+
+const replayResponse = (
+  request: HttpClientRequest.HttpClientRequest,
+  cached: CachedResponse,
+): HttpClientResponse.HttpClientResponse =>
+  HttpClientResponse.fromWeb(
+    request,
+    new Response(
+      Str.isEmpty(cached.body) && [204, 205, 304].includes(cached.status) ? null : cached.body,
+      { status: cached.status, headers: cached.headers },
+    ),
+  );
+
+const freshCached = (call: Call): Option.Option<CachedResponse> =>
+  Option.flatMap(call.cache, (cache) => cache.fresh);
+
+const requestCache = (call: Call, headers: Readonly<Record<string, string>>): RequestCache => {
+  const cache = call.cache;
+  const fresh = freshCached(call);
+  const revalidating = Option.isSome(fresh)
+    ? Option.none()
+    : Option.flatMap(cache, (current) =>
+        Option.filter(current.cached, ({ headers: cachedHeaders }) => hasValidators(cachedHeaders)),
+      );
+  return {
+    headers: Option.match(revalidating, {
+      onNone: () => headers,
+      onSome: (cached) => ({ ...headers, ...conditionalHeaders(cached) }),
+    }),
+    cache,
+    fresh,
+    revalidating,
+  };
+};
+
+const responseFailure = (
+  response: HttpClientResponse.HttpClientResponse,
+  auth: Option.Option<WikimediaAuth["Service"]>,
+): Option.Option<WikimediaError> => {
+  if (response.status === 401 && Option.isSome(auth)) {
+    return Option.some(
+      new AuthFailed({ reason: "rejected", detail: "wikimedia returned HTTP 401" }),
+    );
+  }
+  if (response.status === 429 || response.status === 503) {
+    return Option.some(
+      new RateLimited({ retryAfterSeconds: retryAfterSeconds(response.headers["retry-after"]) }),
+    );
+  }
+  if (response.status < 200 || response.status >= 300) {
+    return Option.some(
+      new RequestFailed({ reason: new HttpStatusFailure({ status: response.status }) }),
+    );
+  }
+  return Option.none();
+};
+
+const prepareNetworkResponse = (
+  request: HttpClientRequest.HttpClientRequest,
+  response: HttpClientResponse.HttpClientResponse,
+  cache: CacheCall,
+): Effect.Effect<ResolvedResponse, WikimediaError> =>
+  Effect.gen(function* () {
+    const headers = representationHeaders(response.headers);
+    if (!hasValidators(headers) || Headers.has(request.headers, "authorization")) {
+      return { response, pending: Option.none() };
+    }
+    const body = yield* response.text.pipe(
+      Effect.mapError((error) => fromHttpClientError(error, false)),
+    );
+    const cached: CachedResponse = {
+      status: response.status,
+      body,
+      headers,
+      storedAt: yield* Clock.currentTimeMillis,
+    };
+    return {
+      response: replayResponse(request, cached),
+      pending: Option.some({ cache, value: cached }),
+    };
+  });
+
+const revalidatedResponse = (
+  request: HttpClientRequest.HttpClientRequest,
+  response: HttpClientResponse.HttpClientResponse,
+  cache: CacheCall,
+  cached: CachedResponse,
+): Effect.Effect<ResolvedResponse> =>
+  Effect.gen(function* () {
+    const refreshed: CachedResponse = {
+      ...cached,
+      headers: { ...cached.headers, ...representationHeaders(response.headers) },
+      storedAt: yield* Clock.currentTimeMillis,
+    };
+    return {
+      response: replayResponse(request, refreshed),
+      pending: Option.some({ cache, value: refreshed }),
+    };
+  });
+
+const commitCache = (pending: Option.Option<PendingCache>): Effect.Effect<void> =>
+  Option.match(pending, {
+    onNone: () => Effect.void,
+    onSome: ({ cache, value }) => cache.service.set(cache.key, value),
+  });
+
+const prepareCache = (request: WikimediaRequest, call: Call): Effect.Effect<Call> => {
+  const mode = request.cache ?? "default";
+  if (mode === "no-store" || Option.isSome(call.auth) || Option.isSome(call.form)) {
+    return Effect.succeed(call);
+  }
+  return Effect.gen(function* () {
+    const service = yield* Effect.serviceOption(WikimediaCache);
+    if (Option.isNone(service)) return call;
+    const key = cacheKey(request);
+    const stored = yield* service.value.get(key);
+    const cached = Option.filter(stored, ({ headers }) => hasValidators(headers));
+    const maxAgeSeconds = Math.max(0, request.cacheMaxAgeSeconds ?? 0);
+    const now = yield* Clock.currentTimeMillis;
+    const fresh =
+      mode === "default" &&
+      Option.isSome(cached) &&
+      now - cached.value.storedAt < maxAgeSeconds * 1000
+        ? cached
+        : Option.none();
+    return {
+      ...call,
+      cache: Option.some({ service: service.value, key, cached, fresh }),
+    };
+  });
+};
 
 /**
  * Builds the {@link WikimediaClient} service over an `HttpClient`, sending
@@ -587,6 +810,52 @@ const makeWikimediaClient = Effect.fnUntraced(function* () {
     ),
   );
 
+  const processRequest = (
+    request: HttpClientRequest.HttpClientRequest,
+    call: Call,
+    cache: RequestCache,
+  ): Effect.Effect<ProcessedResponse, WikimediaError> =>
+    Effect.gen(function* () {
+      const fetchOptions = yield* Effect.serviceOption(FetchHttpClient.RequestInit);
+      return yield* Effect.gen(function* () {
+        const preprocessed = yield* client.preprocess(request);
+        const bypassCache =
+          Option.isSome(cache.cache) && Headers.has(preprocessed.headers, "authorization");
+        const effectiveCache = bypassCache ? Option.none() : cache.cache;
+        const effectiveFresh = bypassCache ? Option.none() : cache.fresh;
+        const effectiveRevalidating = bypassCache ? Option.none() : cache.revalidating;
+        if (Option.isSome(effectiveFresh)) {
+          return {
+            response: replayResponse(preprocessed, effectiveFresh.value),
+            request: preprocessed,
+            cache: effectiveCache,
+            revalidating: effectiveRevalidating,
+            fresh: true,
+          };
+        }
+        const sentRequest = bypassCache
+          ? preprocessed.pipe(
+              HttpClientRequest.removeHeader("if-none-match"),
+              HttpClientRequest.removeHeader("if-modified-since"),
+            )
+          : preprocessed;
+        const response = yield* client.postprocess(Effect.succeed(sentRequest));
+        return {
+          response,
+          request: sentRequest,
+          cache: effectiveCache,
+          revalidating: effectiveRevalidating,
+          fresh: false,
+        };
+      }).pipe(
+        Effect.provideService(FetchHttpClient.RequestInit, {
+          ...Option.getOrElse(fetchOptions, () => ({})),
+          redirect: "manual",
+        }),
+        Effect.mapError((error) => fromHttpClientError(error, call.sensitive)),
+      );
+    });
+
   /**
    * Runs one attempt for a validated request and classifies the response:
    * a `429`/`503` becomes {@link RateLimited}, any other non-2xx becomes
@@ -603,37 +872,36 @@ const makeWikimediaClient = Effect.fnUntraced(function* () {
       "wikimedia.path": validRequest.path,
     });
     const url = buildUrl(validRequest, call.auth);
+    const cache = requestCache(call, headers);
     const base = Option.match(call.form, {
       onNone: () => HttpClientRequest.get(url),
       onSome: (form) => HttpClientRequest.post(url).pipe(HttpClientRequest.bodyUrlParams(form)),
     });
-    const withHeaders = HttpClientRequest.setHeaders(base, headers);
+    const withHeaders = HttpClientRequest.setHeaders(base, cache.headers);
     const request = Option.isSome(call.auth)
       ? HttpClientRequest.bearerToken(withHeaders, yield* call.auth.value.accessToken)
       : withHeaders;
-    const fetchOptions = yield* Effect.serviceOption(FetchHttpClient.RequestInit);
-    const response = yield* client.execute(request).pipe(
-      Effect.provideService(FetchHttpClient.RequestInit, {
-        ...Option.getOrElse(fetchOptions, () => ({})),
-        redirect: "manual",
-      }),
-      Effect.mapError((error) => fromHttpClientError(error, call.sensitive)),
-    );
+    const processed = yield* processRequest(request, call, cache);
+    if (processed.fresh) return { response: processed.response, pending: Option.none() };
+    const { response } = processed;
     yield* Effect.annotateCurrentSpan("http.response.status_code", response.status);
-    if (response.status === 401 && Option.isSome(call.auth)) {
-      return yield* new AuthFailed({ reason: "rejected", detail: "wikimedia returned HTTP 401" });
+    if (
+      response.status === 304 &&
+      Option.isSome(processed.cache) &&
+      Option.isSome(processed.revalidating)
+    ) {
+      return yield* revalidatedResponse(
+        processed.request,
+        response,
+        processed.cache.value,
+        processed.revalidating.value,
+      );
     }
-    if (response.status === 429 || response.status === 503) {
-      return yield* new RateLimited({
-        retryAfterSeconds: retryAfterSeconds(response.headers["retry-after"]),
-      });
-    }
-    if (response.status < 200 || response.status >= 300) {
-      return yield* new RequestFailed({
-        reason: new HttpStatusFailure({ status: response.status }),
-      });
-    }
-    return response;
+    const failure = responseFailure(response, call.auth);
+    if (Option.isSome(failure)) return yield* failure.value;
+    return Option.isSome(processed.cache)
+      ? yield* prepareNetworkResponse(processed.request, response, processed.cache.value)
+      : { response, pending: Option.none() };
   });
 
   const loggedWarnings = MutableHashSet.empty<string>();
@@ -682,7 +950,7 @@ const makeWikimediaClient = Effect.fnUntraced(function* () {
     schema: S,
     call: Call,
   ): Effect.fn.Return<S["Type"], WikimediaError, S["DecodingServices"]> {
-    const response = yield* respond(request, call);
+    const { response, pending } = yield* respond(request, call);
     const body = yield* response.json.pipe(
       Effect.mapError((error) => fromHttpClientError(error, call.sensitive)),
     );
@@ -704,11 +972,13 @@ const makeWikimediaClient = Effect.fnUntraced(function* () {
           : new RequestFailed({ reason: apiError.value });
       }
     }
-    return yield* Schema.decodeEffect(schema)(body).pipe(
+    const decoded = yield* Schema.decodeEffect(schema)(body).pipe(
       Effect.mapError(
         (error) => new RequestFailed({ reason: new DecodeFailure({ cause: error }) }),
       ),
     );
+    yield* commitCache(pending);
+    return decoded;
   });
 
   /**
@@ -725,8 +995,15 @@ const makeWikimediaClient = Effect.fnUntraced(function* () {
     Effect.gen(function* () {
       const valid = yield* validated(request);
       const auth = request.auth === "user" ? Option.some(yield* requireAuth) : Option.none();
-      const call: Call = { auth, form, sensitive: Option.isSome(auth) || Option.isSome(form) };
-      const once = send(attempt(valid, call), hostGate(valid.host), retry);
+      const baseCall: Call = {
+        auth,
+        form,
+        sensitive: Option.isSome(auth) || Option.isSome(form),
+        cache: Option.none(),
+      };
+      const call = yield* prepareCache(valid, baseCall);
+      const run = attempt(valid, call);
+      const once = Option.isSome(freshCached(call)) ? run : send(run, hostGate(valid.host), retry);
       return yield* Option.match(auth, {
         onNone: () => once,
         onSome: (service) =>
@@ -757,14 +1034,14 @@ const makeWikimediaClient = Effect.fnUntraced(function* () {
       request,
       Option.none(),
       (valid, call) =>
-        respond(valid, call).pipe(
-          Effect.flatMap((response) => response.text),
-          Effect.mapError((error) =>
-            P.isTagged(error, "HttpClientError")
-              ? fromHttpClientError(error, call.sensitive)
-              : error,
-          ),
-        ),
+        Effect.gen(function* () {
+          const { response, pending } = yield* respond(valid, call);
+          const text = yield* response.text.pipe(
+            Effect.mapError((error) => fromHttpClientError(error, call.sensitive)),
+          );
+          yield* commitCache(pending);
+          return text;
+        }),
       retry,
     );
 
@@ -775,8 +1052,13 @@ const makeWikimediaClient = Effect.fnUntraced(function* () {
     Stream.unwrap(
       Effect.gen(function* () {
         const valid = yield* validated(request);
-        const call: Call = { auth: Option.none(), form: Option.none(), sensitive: false };
-        const response = yield* withRequestTimeout(respond(valid, call, headers)).pipe(
+        const call: Call = {
+          auth: Option.none(),
+          form: Option.none(),
+          sensitive: false,
+          cache: Option.none(),
+        };
+        const { response } = yield* withRequestTimeout(respond(valid, call, headers)).pipe(
           Effect.withSpan("WikimediaClient.connect"),
         );
         return Stream.mapError(response.stream, (error) => fromHttpClientError(error, false));
