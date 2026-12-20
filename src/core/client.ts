@@ -124,7 +124,11 @@ interface AuthParams {
 const requestUrl = (request: WikimediaRequest): URL =>
   new URL(`https://${request.host}${request.path}`);
 
-const INVALID_PATH_CHARACTERS = /[\\\u0000-\u001f\u007f]/;
+const hasInvalidPathCharacters = (path: string): boolean =>
+  Arr.some([...path], (character) => {
+    const code = character.charCodeAt(0);
+    return character === "\\" || code < 0x20 || code === 0x7f;
+  });
 
 /** Whether `request` targets the Action API (`/w/api.php`). */
 const isActionApi = (request: WikimediaRequest): boolean =>
@@ -454,7 +458,7 @@ const validated = (request: WikimediaRequest): Effect.Effect<WikimediaRequest, I
       url.value.password !== "" ||
       !valid.path.startsWith("/") ||
       valid.path.startsWith("//") ||
-      INVALID_PATH_CHARACTERS.test(valid.path)
+      hasInvalidPathCharacters(valid.path)
     ) {
       return yield* new InvalidRequest({ kind: "path", value: request.path });
     }
