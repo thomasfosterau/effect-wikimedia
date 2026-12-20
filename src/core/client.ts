@@ -80,7 +80,8 @@ export interface WikimediaRequest {
   readonly host: string;
   /**
    * The fixed API path, e.g. `"/w/api.php"` or `"/w/rest.php/v1/page/Douglas_Adams"`;
-   * one that resolves to `"/w/api.php"` adds `origin=*` to the query string.
+   * it must start with a single `/` and contain no backslashes or control characters.
+   * One that resolves to `"/w/api.php"` adds `origin=*` to the query string.
    */
   readonly path: string;
   /**
@@ -122,6 +123,15 @@ interface AuthParams {
 /** The URL of `request` before its query string is added. */
 const requestUrl = (request: WikimediaRequest): URL =>
   new URL(`https://${request.host}${request.path}`);
+
+const hasInvalidPathCharacters = (path: string): boolean =>
+  Arr.some(
+    Array.from({ length: path.length }, (_, index) => index),
+    (index) => {
+      const code = path.charCodeAt(index);
+      return code === 0x5c || code < 0x20 || code === 0x7f;
+    },
+  );
 
 /** Whether `request` targets the Action API (`/w/api.php`). */
 const isActionApi = (request: WikimediaRequest): boolean =>
@@ -432,13 +442,30 @@ const requireAuth: Effect.Effect<WikimediaAuth["Service"], AuthFailed> = Effect.
 );
 
 /**
- * Normalises `request.host`, failing with {@link InvalidRequest} for a host
- * outside the allowed Wikimedia families.
+ * Normalises `request.host` and validates `request.path`, failing with
+ * {@link InvalidRequest} for a host outside the allowed Wikimedia families or
+ * a path that could change the URL authority or origin.
  */
 const validated = (request: WikimediaRequest): Effect.Effect<WikimediaRequest, InvalidRequest> =>
-  Option.match(normaliseWikimediaHost(request.host), {
-    onNone: () => Effect.fail(new InvalidRequest({ kind: "host", value: request.host })),
-    onSome: (host) => Effect.succeed({ ...request, host }),
+  Effect.gen(function* () {
+    const host = yield* Effect.fromOption(
+      normaliseWikimediaHost(request.host),
+      () => new InvalidRequest({ kind: "host", value: request.host }),
+    );
+    const valid = { ...request, host };
+    const url = Option.liftThrowable(requestUrl)(valid);
+    if (
+      Option.isNone(url) ||
+      url.value.origin !== `https://${host}` ||
+      url.value.username !== "" ||
+      url.value.password !== "" ||
+      !valid.path.startsWith("/") ||
+      valid.path.startsWith("//") ||
+      hasInvalidPathCharacters(valid.path)
+    ) {
+      return yield* new InvalidRequest({ kind: "path", value: request.path });
+    }
+    return valid;
   });
 
 /**
@@ -584,9 +611,14 @@ const makeWikimediaClient = Effect.fnUntraced(function* () {
     const request = Option.isSome(call.auth)
       ? HttpClientRequest.bearerToken(withHeaders, yield* call.auth.value.accessToken)
       : withHeaders;
-    const response = yield* client
-      .execute(request)
-      .pipe(Effect.mapError((error) => fromHttpClientError(error, call.sensitive)));
+    const fetchOptions = yield* Effect.serviceOption(FetchHttpClient.RequestInit);
+    const response = yield* client.execute(request).pipe(
+      Effect.provideService(FetchHttpClient.RequestInit, {
+        ...Option.getOrElse(fetchOptions, () => ({})),
+        redirect: "manual",
+      }),
+      Effect.mapError((error) => fromHttpClientError(error, call.sensitive)),
+    );
     yield* Effect.annotateCurrentSpan("http.response.status_code", response.status);
     if (response.status === 401 && Option.isSome(call.auth)) {
       return yield* new AuthFailed({ reason: "rejected", detail: "wikimedia returned HTTP 401" });
@@ -856,15 +888,16 @@ const testFetch = (
  * requests anonymous; see {@link WikimediaRequest}), and
  * {@link withMaxlagRetry} automatically — callers
  * never see a transient maxlag/rate-limit signal unless retries exhaust.
+ * HTTP redirects are refused rather than followed.
  */
 export class WikimediaClient extends Context.Service<
   WikimediaClient,
   {
     /**
      * Sends a GET for `request` and decodes the JSON body through `schema`.
-     * Fails with {@link InvalidRequest} for a host outside the allowed
-     * families, {@link RateLimited} for a `429` / `503` or a `maxlag` /
-     * `ratelimited` error body once `retry` (default {@link RetryPolicy}) is
+     * Fails with {@link InvalidRequest} for an invalid host or path,
+     * {@link RateLimited} for a `429` / `503` or a `maxlag` / `ratelimited`
+     * error body once `retry` (default {@link RetryPolicy}) is
      * exhausted, and {@link RequestFailed} for any other non-2xx status, a
      * transport error, any other Action API error body
      * ({@link ApiErrorFailure}), a body that does not match `schema`, or an
@@ -884,8 +917,8 @@ export class WikimediaClient extends Context.Service<
     /**
      * Sends a GET for `request` and returns the raw body as text, undecoded
      * (the REST/Parsoid HTML endpoints answer `text/html`). Fails with
-     * {@link InvalidRequest} for a host outside the allowed families,
-     * {@link RateLimited} for a `429` / `503` once `retry` (default
+     * {@link InvalidRequest} for an invalid host or path, {@link RateLimited}
+     * for a `429` / `503` once `retry` (default
      * {@link RetryPolicy}) is exhausted, and {@link RequestFailed} for any
      * other non-2xx status, a transport error, or an attempt that outlasts
      * {@link RequestTimeout}.
@@ -901,9 +934,9 @@ export class WikimediaClient extends Context.Service<
      * `2xx` answer arrives, the body streams for as long as the server sends
      * it. The request is anonymous, holds no {@link MaxConcurrentRequests}
      * slot and is never retried; a caller that resumes reconnects itself.
-     * Fails with {@link InvalidRequest} for a host outside the allowed
-     * families, {@link RateLimited} for a `429` / `503`, and
-     * {@link RequestFailed} for any other non-2xx status, a transport error
+     * Fails with {@link InvalidRequest} for an invalid host or path,
+     * {@link RateLimited} for a `429` / `503`, and {@link RequestFailed} for
+     * any other non-2xx status, a transport error
      * (while connecting or mid-body) or a connection that outlasts
      * {@link RequestTimeout}. Interrupting the stream cancels the body.
      * An `accept` in `headers` replaces the default `application/json`.
@@ -958,9 +991,9 @@ export class WikimediaClient extends Context.Service<
    * The real {@link WikimediaClient} over a `fetch` that answers from
    * `routes` (see {@link WikimediaTestRoutes}) and never reaches the
    * network, for testing code that depends on the client. The client's own
-   * policy still runs: host validation, headers, `maxlag`, status
-   * classification, retries (under the {@link RetryPolicy} in context) and
-   * decoding.
+   * policy still runs: host and path validation, redirect refusal, headers,
+   * `maxlag`, status classification, retries (under the {@link RetryPolicy} in
+   * context) and decoding.
    *
    * @example
    * ```ts
