@@ -1,5 +1,6 @@
 {
   "$schema": "./node_modules/fallow/schema.json",
+  "supportEntry": ["alchemy.run.ts"],
   "entry": [
     "src/index.ts",
     // Type-checked against `dist/` by `vp run check:dist`, never imported.

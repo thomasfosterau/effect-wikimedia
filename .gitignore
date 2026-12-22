@@ -145,3 +145,6 @@ fallow.sarif
 
 # @effect/docgen output (`vp run docgen:pages`), published by the Pages workflow.
 docs/api/
+
+# Alchemy's local cache (alchemy.run.ts).
+.alchemy/
