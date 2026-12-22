@@ -14,8 +14,8 @@
       "exports": ["MAX_SEARCH_RESULTS", "normaliseSearch"]
     }
   ],
-  // Module-per-surface: each surface imports only `core`, except `dumps`,
-  // `edit` (Wikidata's types) and `reconciliation`; `wikitext` imports nothing. tests/tree-shaking.test.ts
+  // Module-per-surface: each surface imports only `core`, except `commons`
+  // (Wikidata's pure readers), `dumps`, `edit` (Wikidata's types) and `reconciliation`; `wikitext` imports nothing. tests/tree-shaking.test.ts
   // checks the same on the bundled output.
   "boundaries": {
     "zones": [
@@ -35,7 +35,7 @@
       { "from": "core", "allow": [] },
       { "from": "action", "allow": ["core"] },
       { "from": "rest", "allow": ["core"] },
-      { "from": "commons", "allow": ["core"] },
+      { "from": "commons", "allow": ["core", "wikidata"] },
       { "from": "wikidata", "allow": ["core"] },
       { "from": "sparql", "allow": ["core"] },
       { "from": "edit", "allow": ["core", "wikidata"] },

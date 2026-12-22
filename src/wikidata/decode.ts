@@ -299,7 +299,7 @@ export function normaliseStatement(raw: Schema.JsonObject): Option.Option<Statem
 }
 
 /** Normalises a `{ lang: { value } }` term map into a flat `lang → value` map. */
-function normaliseTermMap(raw?: Schema.Json): LanguageMap {
+export function normaliseTermMap(raw?: Schema.Json): LanguageMap {
   return keepUsableEntries(
     Number.POSITIVE_INFINITY,
     (language, term) =>
@@ -368,7 +368,7 @@ export function normaliseItem(raw: Schema.JsonObject): Option.Option<WikidataIte
 }
 
 /** Normalises the `{ property: statement[] }` claims map, dropping invalid property keys. */
-function normaliseClaims(raw?: Schema.Json): Record<string, readonly Statement[]> {
+export function normaliseClaims(raw?: Schema.Json): Record<string, readonly Statement[]> {
   return keepUsableEntries(
     Number.POSITIVE_INFINITY,
     (property, statements) =>

@@ -1,20 +1,23 @@
 /**
- * The **Commons** surface: Wikimedia Commons file info and stable
- * `Special:FilePath` URL construction.
+ * The **Commons** surface: Wikimedia Commons file info, structured data
+ * (MediaInfo captions and statements) and stable `Special:FilePath` URL
+ * construction.
  *
  * `getFileInfo` requests are anonymous: `Core` sends every `/w/api.php` request with
  * `origin=*`, so a browser page on another origin can read the response,
  * and MediaWiki then ignores any session cookies or `Authorization` header
  * (see {@link Core.WikimediaRequest}).
  *
- * Imports only {@link Core} — never `Action` or `Rest` — so a consumer
- * that imports only `Commons` from the package barrel never pulls those
- * modules' code into a bundle.
+ * Imports only {@link Core}, and Wikidata's pure statement readers for
+ * structured data — never `Action` or `Rest` — so a consumer that imports
+ * only `Commons` from the package barrel never pulls those modules' code
+ * into a bundle.
  *
  * @copyright Thomas Foster
  * @module
  */
 
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
@@ -30,7 +33,16 @@ import {
   sanitiseText,
   toNonNegativeInt,
   WikimediaClient,
+  type WikimediaError,
 } from "./core/index.ts";
+import {
+  WbGetEntitiesResponse,
+  isJsonObject,
+  normaliseClaims,
+  normaliseTermMap,
+  stringOf,
+} from "./wikidata/decode.ts";
+import { MAX_IDS_PER_REQUEST, type LanguageMap, type Statement } from "./wikidata/model.ts";
 
 // ── FilePath URL construction ───────────────────────────────────────────
 
@@ -322,4 +334,204 @@ export const getFileInfo = Effect.fn("Commons.getFileInfo")(function* (
     retry,
   );
   return normaliseFileInfo(response, title);
+});
+
+// ── Structured data (MediaInfo entities) ────────────────────────────────
+
+/** The host every structured-data request goes to: MediaInfo lives only on Commons. */
+const COMMONS_HOST = "commons.wikimedia.org";
+
+/** A Commons **MediaInfo** id: `M` and the file page's id (`M64170530`). */
+export const MediaInfoId = Schema.String.pipe(
+  Schema.check(Schema.isPattern(/^M[1-9]\d{0,18}$/)),
+  Schema.brand("Commons/MediaInfoId"),
+);
+export type MediaInfoId = typeof MediaInfoId.Type;
+
+/**
+ * A file's structured data on Commons: its multilingual captions and its
+ * statements ("depicts", "creator", …), read with the same lenient readers as
+ * `Wikidata.getEntities`.
+ */
+export interface MediaInfo {
+  /** The MediaInfo entity's id, `M` and the file page's id. */
+  readonly id: MediaInfoId;
+  /** The caption in each language, keyed by language code. Empty when the file has none. */
+  readonly captions: LanguageMap;
+  /**
+   * Statements keyed by property id (`"P180"` for depicts), as
+   * `Wikidata.WikidataItem.claims` holds them. Empty when the file has none.
+   */
+  readonly statements: Readonly<Record<string, readonly Statement[]>>;
+}
+
+/** Lenient schema for one `query.pages[*]` entry with its page id. */
+const PageIdPage = Schema.Struct({
+  pageid: lenientField(Schema.Int),
+  title: lenientField(Schema.String),
+  missing: Schema.optional(Schema.Unknown),
+});
+type PageIdPage = typeof PageIdPage.Type;
+
+/** Lenient schema for an `action=query&titles=…` response, with its title normalisations. */
+const PageIdResponse = Schema.Struct({
+  query: Schema.optional(
+    Schema.Struct({
+      normalized: lenientField(
+        Schema.Array(Schema.Struct({ from: Schema.String, to: Schema.String })),
+      ),
+      pages: Schema.optional(Schema.Record(Schema.String, PageIdPage)),
+    }),
+  ),
+});
+type PageIdResponse = typeof PageIdResponse.Type;
+
+/** A found page's title and MediaInfo id; `None` for a missing page or one without an id. */
+function pageMediaInfoId(page: PageIdPage): Option.Option<readonly [string, MediaInfoId]> {
+  if (page.missing !== undefined || page.title === undefined || page.pageid === undefined) {
+    return Option.none();
+  }
+  const title = page.title;
+  return Option.map(
+    Schema.decodeOption(MediaInfoId)(`M${page.pageid}`),
+    (id) => [title, id] as const,
+  );
+}
+
+/** The titles asked for (before normalisation) to the MediaInfo id of each file that exists. */
+function mediaInfoIds(response: PageIdResponse): HashMap.HashMap<string, MediaInfoId> {
+  const asked = HashMap.fromIterable(
+    Arr.map(response.query?.normalized ?? [], ({ from, to }) => [to, from] as const),
+  );
+  return HashMap.fromIterable(
+    Arr.map(
+      Arr.getSomes(Arr.map(R.values(response.query?.pages ?? {}), pageMediaInfoId)),
+      ([title, id]) => [Option.getOrElse(HashMap.get(asked, title), () => title), id] as const,
+    ),
+  );
+}
+
+/** One MediaInfo entity, or `None` when it carries no usable id. Missing structured data reads as empty. */
+function normaliseMediaInfo(raw: Schema.Json): Option.Option<MediaInfo> {
+  if (!isJsonObject(raw) || "missing" in raw) return Option.none();
+  return Option.map(
+    Option.flatMap(stringOf(raw["id"]), Schema.decodeUnknownOption(MediaInfoId)),
+    (id): MediaInfo => ({
+      id,
+      captions: normaliseTermMap(raw["labels"]),
+      statements: normaliseClaims(raw["statements"] ?? raw["claims"]),
+    }),
+  );
+}
+
+/** The `File:` titles of `filenames` (at most {@link MAX_IDS_PER_REQUEST}) to their MediaInfo ids. */
+const lookUpMediaInfoIds = (
+  client: WikimediaClient["Service"],
+  titles: readonly string[],
+  retry?: RetryOptions,
+) =>
+  Effect.map(
+    client.getJson(
+      {
+        host: COMMONS_HOST,
+        path: "/w/api.php",
+        params: { action: "query", titles: titles.join("|"), format: "json" },
+      },
+      PageIdResponse,
+      retry,
+    ),
+    mediaInfoIds,
+  );
+
+/** The MediaInfo entities for `ids` (at most {@link MAX_IDS_PER_REQUEST}), keyed by id. */
+const fetchMediaInfos = (
+  client: WikimediaClient["Service"],
+  ids: readonly MediaInfoId[],
+  retry?: RetryOptions,
+) =>
+  Effect.map(
+    client.getJson(
+      {
+        host: COMMONS_HOST,
+        path: "/w/api.php",
+        params: { action: "wbgetentities", ids: ids.join("|"), format: "json" },
+      },
+      WbGetEntitiesResponse,
+      retry,
+    ),
+    (response) =>
+      HashMap.fromIterable(
+        Arr.flatMap(R.values(response.entities ?? {}), (raw) =>
+          Arr.map(Option.toArray(normaliseMediaInfo(raw)), (info) => [info.id, info] as const),
+        ),
+      ),
+  );
+
+/** {@link fetchMediaInfos}, sending nothing when no file was found. */
+const fetchMediaInfosOf = (
+  client: WikimediaClient["Service"],
+  ids: readonly MediaInfoId[],
+  retry?: RetryOptions,
+): Effect.Effect<HashMap.HashMap<MediaInfoId, MediaInfo>, WikimediaError> =>
+  Arr.isReadonlyArrayNonEmpty(ids)
+    ? fetchMediaInfos(client, ids, retry)
+    : Effect.succeed(HashMap.empty());
+
+/**
+ * Fetches the structured data (captions and statements) of Commons files,
+ * keyed by each filename as given. A filename may be bare or `File:`-prefixed.
+ * Each batch of {@link MAX_IDS_PER_REQUEST} files costs two requests: one
+ * resolving the files' page ids, and one `wbgetentities` for their MediaInfo
+ * entities. A file with no structured data has empty `captions` and
+ * `statements`; a file Commons doesn't have is absent from the result. Fails
+ * with `InvalidRequest`, before any request is sent, for a filename
+ * `normaliseTitle` rejects, and as `getFileInfo` does for a failed request.
+ */
+export const getStructuredDataMany = Effect.fn("Commons.getStructuredDataMany")(function* (
+  filenames: readonly string[],
+  retry?: RetryOptions,
+) {
+  const files = yield* Effect.forEach(
+    filenames,
+    (filename) =>
+      Effect.map(
+        requireTitle(filename.replace(/^File:/i, ""), "filename"),
+        (title) => ({ filename, title: `File:${title}` }) as const,
+      ),
+    { concurrency: 1 },
+  );
+  const client = yield* WikimediaClient;
+  const batches = yield* Effect.forEach(
+    Arr.chunksOf(Arr.dedupe(Arr.map(files, (file) => file.title)), MAX_IDS_PER_REQUEST),
+    (titles) =>
+      Effect.flatMap(lookUpMediaInfoIds(client, titles, retry), (ids) =>
+        Effect.map(fetchMediaInfosOf(client, [...HashMap.values(ids)], retry), (infos) =>
+          Arr.flatMap([...ids], ([title, id]) => [
+            [title, Option.getOrElse(HashMap.get(infos, id), () => emptyMediaInfo(id))] as const,
+          ]),
+        ),
+      ),
+    { concurrency: 1 },
+  );
+  const byTitle = HashMap.fromIterable(Arr.flatten(batches));
+  return R.fromEntries(
+    Arr.flatMap(files, ({ filename, title }) =>
+      Arr.map(Option.toArray(HashMap.get(byTitle, title)), (info) => [filename, info] as const),
+    ),
+  );
+});
+
+/** The structured data of a file whose MediaInfo entity Commons didn't send. */
+const emptyMediaInfo = (id: MediaInfoId): MediaInfo => ({ id, captions: {}, statements: {} });
+
+/**
+ * Fetches one Commons file's structured data: {@link getStructuredDataMany}
+ * for a single file. `None` when Commons has no such file.
+ */
+export const getStructuredData = Effect.fn("Commons.getStructuredData")(function* (
+  filename: string,
+  retry?: RetryOptions,
+) {
+  const found = yield* getStructuredDataMany([filename], retry);
+  return R.get(found, filename);
 });
