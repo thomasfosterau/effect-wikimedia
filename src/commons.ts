@@ -16,15 +16,18 @@
  */
 
 import * as Effect from "effect/Effect";
+import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import * as Str from "effect/String";
 import * as Schema from "effect/Schema";
 import {
+  lenient,
   lenientField,
   normaliseTitle,
   requireTitle,
   type RetryOptions,
+  sanitiseText,
   toNonNegativeInt,
   WikimediaClient,
 } from "./core/index.ts";
@@ -90,8 +93,22 @@ const ImageInfoEntry = Schema.Struct({
   mime: lenientField(Schema.String),
   /** The size in bytes. */
   size: lenientField(Schema.Int),
+  /** The file page's metadata, narrowed to {@link EXTMETADATA_FIELDS}. */
+  extmetadata: lenientField(
+    Schema.Record(Schema.String, lenient(Schema.Struct({ value: lenientField(Schema.String) }))),
+  ),
 });
 type ImageInfoEntry = typeof ImageInfoEntry.Type;
+
+/** The `extmetadata` fields {@link getFileInfo} asks for, which feed {@link FileLicence}. */
+const EXTMETADATA_FIELDS = [
+  "LicenseShortName",
+  "LicenseUrl",
+  "UsageTerms",
+  "Artist",
+  "Credit",
+  "AttributionRequired",
+] as const;
 
 /** Lenient schema for one `query.pages[*]` entry carrying `imageinfo`. */
 const FileInfoPage = Schema.Struct({
@@ -127,6 +144,31 @@ export interface FileInfo {
   readonly mime: Option.Option<string>;
   /** File size in bytes, when known. */
   readonly size: Option.Option<number>;
+  /**
+   * The licence and attribution from the file page's metadata, when the page
+   * names a licence. A reuser must credit the file as `licence` requires.
+   */
+  readonly licence: Option.Option<FileLicence>;
+}
+
+/**
+ * A file's licence and the credit it asks for, from the Commons file page's
+ * `extmetadata`. The free-text fields are plain text: MediaWiki gives them as
+ * HTML, which is reduced to its text.
+ */
+export interface FileLicence {
+  /** The licence's short name, e.g. `"CC BY-SA 4.0"` or `"Public domain"`. */
+  readonly shortName: string;
+  /** The licence's deed or legal-code URL, when it has one. */
+  readonly url: Option.Option<string>;
+  /** The longer usage terms, e.g. `"Creative Commons Attribution-Share Alike 4.0"`. */
+  readonly usageTerms: Option.Option<string>;
+  /** The author, as the file page credits them. */
+  readonly artist: Option.Option<string>;
+  /** The source or credit line, e.g. `"Own work"`. */
+  readonly credit: Option.Option<string>;
+  /** Whether the licence requires attribution, when the page says. */
+  readonly attributionRequired: Option.Option<boolean>;
 }
 
 /** `new URL(value)`, or `None` when it throws on an unparseable URL. */
@@ -152,6 +194,77 @@ function toWikimediaMediaUrl(value?: string): Option.Option<string> {
   return Option.map(Option.filter(candidate, isMediaUrl), (url) => url.toString());
 }
 
+/** Upper bound on the HTML of one `extmetadata` value that {@link htmlText} reads. */
+const MAX_EXTMETADATA_LENGTH = 16_000;
+
+/** The character references HTML text from `extmetadata` commonly carries. */
+const NAMED_REFERENCES = HashMap.make(
+  ["amp", "&"],
+  ["lt", "<"],
+  ["gt", ">"],
+  ["quot", '"'],
+  ["apos", "'"],
+  ["nbsp", " "],
+);
+
+/** The character a numeric reference names, or the reference unchanged when it names none. */
+function numericReference(reference: string, digits: string, radix: number): string {
+  const code = Number.parseInt(digits, radix);
+  return code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff)
+    ? String.fromCodePoint(code)
+    : reference;
+}
+
+/**
+ * The text of an `extmetadata` HTML value: tags dropped, character references
+ * decoded, whitespace collapsed, then {@link sanitiseText}. Only for display
+ * as text; the result is not HTML and must still be escaped when rendered.
+ */
+function htmlText(value?: string): Option.Option<string> {
+  if (value === undefined) return Option.none();
+  const text = value
+    .slice(0, MAX_EXTMETADATA_LENGTH)
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&#(\d{1,7});/g, (reference, digits: string) =>
+      numericReference(reference, digits, 10),
+    )
+    .replace(/&#x([\da-f]{1,6});/gi, (reference, digits: string) =>
+      numericReference(reference, digits, 16),
+    )
+    .replace(/&([a-z]+);/gi, (reference, name: string) =>
+      Option.getOrElse(HashMap.get(NAMED_REFERENCES, name.toLowerCase()), () => reference),
+    )
+    .replace(/\s+/g, " ");
+  return sanitiseText(text);
+}
+
+/** An `http:` or `https:` URL string, or `None`. */
+function toWebUrl(value?: string): Option.Option<string> {
+  const candidate =
+    value !== undefined && value.length <= 2000 ? parseUrl(value.trim()) : Option.none();
+  return Option.map(
+    Option.filter(candidate, (url) => url.protocol === "https:" || url.protocol === "http:"),
+    (url) => url.toString(),
+  );
+}
+
+/** The licence an `imageinfo` entry's `extmetadata` names, or `None` when it names none. */
+function toFileLicence(entry: ImageInfoEntry): Option.Option<FileLicence> {
+  const metadata = entry.extmetadata ?? {};
+  const field = (name: (typeof EXTMETADATA_FIELDS)[number]) =>
+    Option.flatMap(R.get(metadata, name), (item) => htmlText(item.value));
+  return Option.map(field("LicenseShortName"), (shortName) => ({
+    shortName,
+    url: Option.flatMap(R.get(metadata, "LicenseUrl"), (item) => toWebUrl(item.value)),
+    usageTerms: field("UsageTerms"),
+    artist: field("Artist"),
+    credit: field("Credit"),
+    attributionRequired: Option.flatMap(field("AttributionRequired"), (value) =>
+      value === "true" ? Option.some(true) : value === "false" ? Option.some(false) : Option.none(),
+    ),
+  }));
+}
+
 /** A `FileInfoPage` carrying a real title that Wikimedia didn't flag as missing. */
 function isUsableFilePage(page: FileInfoPage): boolean {
   return page.title !== undefined && page.missing === undefined;
@@ -169,12 +282,13 @@ function normaliseFileInfo(response: FileInfoResponse, title: string): Option.Op
     height: toNonNegativeInt(entry.height, 100_000),
     mime: Option.map(Option.fromUndefinedOr(entry.mime), (mime) => mime.slice(0, 100)),
     size: toNonNegativeInt(entry.size, 10_000_000_000),
+    licence: toFileLicence(entry),
   });
 }
 
 /**
  * Fetches file metadata (direct URL, description-page URL, dimensions,
- * MIME type, size) for a Commons (or other-wiki-local) media file, via the
+ * MIME type, size, and licence and attribution) for a Commons (or other-wiki-local) media file, via the
  * Action API's `imageinfo` prop. `filename` accepts a bare filename or a
  * `File:`-prefixed title; `host` is typically `"commons.wikimedia.org"` but
  * any validated Wikimedia host works (files can be local to a wiki).
@@ -199,7 +313,8 @@ export const getFileInfo = Effect.fn("Commons.getFileInfo")(function* (
         action: "query",
         titles: `File:${title}`,
         prop: "imageinfo",
-        iiprop: "url|size|mime",
+        iiprop: "url|size|mime|extmetadata",
+        iiextmetadatafilter: EXTMETADATA_FIELDS.join("|"),
         format: "json",
       },
     },
