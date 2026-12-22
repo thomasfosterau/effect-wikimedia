@@ -13,6 +13,9 @@
  * - **`Action`** — the Action API (`/w/api.php`): page wikitext, page
  *   metadata, search, the `parse` endpoint's typed sections / links /
  *   categories / templates, and a page's Wikidata item and plain-text lead.
+ * - **`Analytics`** — Wikimedia's Analytics API (AQS): page views, unique
+ *   devices, edits, editors and new accounts, as time series and ranked
+ *   lists.
  * - **`Rest`** — the Core REST API / Parsoid surface (`/w/rest.php/v1/...`):
  *   parsed HTML for a title or revision, typed page/revision metadata.
  * - **`Commons`** — Commons file info and `Special:FilePath` URL
@@ -53,6 +56,7 @@
  */
 
 export * as Action from "./action/index.ts";
+export * as Analytics from "./analytics/index.ts";
 export * as Commons from "./commons.ts";
 export * as Core from "./core/index.ts";
 export * as Dumps from "./dumps/index.ts";

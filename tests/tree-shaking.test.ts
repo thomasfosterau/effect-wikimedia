@@ -36,6 +36,7 @@ const MARKERS = {
     "Rest.getRevisionHtml",
   ],
   commons: ["Commons.getFileInfo"],
+  analytics: ["Analytics.pageviewsPerArticle", "Analytics.editsPerPage", "Analytics.uniqueDevices"],
   wikidata: ["Wikidata.getEntities", "Wikidata.searchEntities"],
   sparql: ["Sparql.query"],
   edit: ["Edit.page", "Edit.entity", "Edit.csrfToken"],
@@ -59,6 +60,7 @@ type Surface =
   | "Action"
   | "Rest"
   | "Commons"
+  | "Analytics"
   | "Wikidata"
   | "Sparql"
   | "Edit"
@@ -81,6 +83,7 @@ const bundleImporting = Effect.fn("bundleImporting")(function* (namespace: Surfa
     Action: `import { Action } from "./index";\nconsole.log(Action.getWikitext, Action.getPageMetadata, Action.search, Action.parsePage);\n`,
     Rest: `import { Rest } from "./index";\nconsole.log(Rest.getPageMetadata, Rest.getRevisionMetadata, Rest.getParsedHtml, Rest.getRevisionHtml);\n`,
     Commons: `import { Commons } from "./index";\nconsole.log(Commons.getFileInfo, Commons.filePathUrl);\n`,
+    Analytics: `import { Analytics } from "./index";\nconsole.log(Analytics.pageviewsPerArticle, Analytics.editsPerPage, Analytics.uniqueDevices);\n`,
     Wikidata: `import { Wikidata } from "./index";\nconsole.log(Wikidata.getEntities, Wikidata.searchEntities);\n`,
     Sparql: `import { Sparql } from "./index";\nconsole.log(Sparql.query, Sparql.hasLimitClause);\n`,
     Edit: `import { Edit } from "./index";\nconsole.log(Edit.page, Edit.entity, Edit.csrfToken);\n`,
@@ -128,6 +131,7 @@ const SURFACES: readonly {
     namespace: "Action",
     own: MARKERS.action,
     foreign: [
+      MARKERS.analytics,
       MARKERS.edit,
       MARKERS.eventStreams,
       MARKERS.rest,
@@ -143,6 +147,7 @@ const SURFACES: readonly {
     namespace: "Rest",
     own: MARKERS.rest,
     foreign: [
+      MARKERS.analytics,
       MARKERS.edit,
       MARKERS.eventStreams,
       MARKERS.action,
@@ -158,6 +163,7 @@ const SURFACES: readonly {
     namespace: "Commons",
     own: MARKERS.commons,
     foreign: [
+      MARKERS.analytics,
       MARKERS.edit,
       MARKERS.eventStreams,
       MARKERS.action,
@@ -173,6 +179,7 @@ const SURFACES: readonly {
     namespace: "Wikidata",
     own: MARKERS.wikidata,
     foreign: [
+      MARKERS.analytics,
       MARKERS.edit,
       MARKERS.eventStreams,
       MARKERS.action,
@@ -188,6 +195,7 @@ const SURFACES: readonly {
     namespace: "Sparql",
     own: MARKERS.sparql,
     foreign: [
+      MARKERS.analytics,
       MARKERS.edit,
       MARKERS.eventStreams,
       MARKERS.action,
@@ -204,6 +212,7 @@ const SURFACES: readonly {
     namespace: "Edit",
     own: MARKERS.edit,
     foreign: [
+      MARKERS.analytics,
       MARKERS.eventStreams,
       MARKERS.action,
       MARKERS.rest,
@@ -219,6 +228,7 @@ const SURFACES: readonly {
     namespace: "EventStreams",
     own: MARKERS.eventStreams,
     foreign: [
+      MARKERS.analytics,
       MARKERS.edit,
       MARKERS.action,
       MARKERS.rest,
@@ -237,6 +247,7 @@ const SURFACES: readonly {
     namespace: "Dumps",
     own: MARKERS.dumps,
     foreign: [
+      MARKERS.analytics,
       MARKERS.edit,
       MARKERS.eventStreams,
       MARKERS.action,
@@ -254,6 +265,7 @@ const SURFACES: readonly {
     namespace: "Reconciliation",
     own: MARKERS.reconciliation,
     foreign: [
+      MARKERS.analytics,
       MARKERS.edit,
       MARKERS.eventStreams,
       MARKERS.rest,
@@ -264,10 +276,27 @@ const SURFACES: readonly {
     ],
   },
   {
+    namespace: "Analytics",
+    own: MARKERS.analytics,
+    foreign: [
+      MARKERS.edit,
+      MARKERS.eventStreams,
+      MARKERS.action,
+      MARKERS.rest,
+      MARKERS.commons,
+      MARKERS.wikidata,
+      MARKERS.sparql,
+      MARKERS.dumps,
+      MARKERS.reconciliation,
+      MARKERS.wikitext,
+    ],
+  },
+  {
     // Wikitext imports nothing outside `src/wikitext/` (AGENTS.md).
     namespace: "Wikitext",
     own: MARKERS.wikitext,
     foreign: [
+      MARKERS.analytics,
       MARKERS.edit,
       MARKERS.eventStreams,
       MARKERS.action,

@@ -20,7 +20,8 @@ export class InvalidRequest extends Schema.TaggedError<
    * `"language"` and `"type"` (a malformed language code or entity type
    * for a Wikidata search), `"queryLength"` (a SPARQL query over the length limit) and
    * `"missingLimit"` (a SPARQL query with no `LIMIT` clause, sent without
-   * `allowUnbounded`). Typed as `string`, so a caller of {@link requireTitle}
+   * `allowUnbounded`), and, for the Analytics API, `"project"`, `"country"`
+   * and `"range"` (a start after its end). Typed as `string`, so a caller of {@link requireTitle}
    * can pass its own.
    */
   kind: Schema.String,

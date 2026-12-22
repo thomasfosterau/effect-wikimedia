@@ -9,9 +9,10 @@ import { InvalidRequest } from "./errors.ts";
 /**
  * Hosts allowed verbatim, in addition to the suffix-matched families below:
  * Wikidata's bare and `www` hosts, MediaWiki's own wiki (`www.mediawiki.org`),
- * Wikifunctions (`www.wikifunctions.org`), and multilingual Wikisource,
- * which lives on the bare `wikisource.org`. Each bare form is listed because
- * it redirects to, or is, a wiki in its own right.
+ * Wikifunctions (`www.wikifunctions.org`), multilingual Wikisource,
+ * which lives on the bare `wikisource.org`, and the bare `wikimedia.org`,
+ * which serves the Analytics API (`/api/rest_v1/metrics/`). Each other bare
+ * form is listed because it redirects to, or is, a wiki in its own right.
  */
 const ALLOWED_HOSTS: HashSet.HashSet<string> = HashSet.make(
   "wikidata.org",
@@ -21,6 +22,7 @@ const ALLOWED_HOSTS: HashSet.HashSet<string> = HashSet.make(
   "wikifunctions.org",
   "www.wikifunctions.org",
   "wikisource.org",
+  "wikimedia.org",
 );
 
 /**
@@ -58,7 +60,8 @@ const MAX_HOST_LENGTH = 100;
  * `wikivoyage.org`, `wikisource.org`, `wikiquote.org`, `wikibooks.org`,
  * `wikinews.org`, `wikiversity.org`), or exactly `wikidata.org`,
  * `www.wikidata.org`, `mediawiki.org`, `www.mediawiki.org`,
- * `wikifunctions.org`, `www.wikifunctions.org` or `wikisource.org`. This is
+ * `wikifunctions.org`, `www.wikifunctions.org`, `wikisource.org` or
+ * `wikimedia.org`. This is
  * the SSRF guard: every request this package builds
  * targets `https://<validated host><fixed path>`, so a caller (or a value
  * threaded through from an untrusted source) can never redirect a request

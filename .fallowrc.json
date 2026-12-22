@@ -21,6 +21,7 @@
     "zones": [
       { "name": "core", "patterns": ["src/core/**"] },
       { "name": "action", "patterns": ["src/action/**"] },
+      { "name": "analytics", "patterns": ["src/analytics/**"] },
       { "name": "rest", "patterns": ["src/rest.ts"] },
       { "name": "commons", "patterns": ["src/commons.ts"] },
       { "name": "wikidata", "patterns": ["src/wikidata/**"] },
@@ -34,6 +35,7 @@
     "rules": [
       { "from": "core", "allow": [] },
       { "from": "action", "allow": ["core"] },
+      { "from": "analytics", "allow": ["core"] },
       { "from": "rest", "allow": ["core"] },
       { "from": "commons", "allow": ["core"] },
       { "from": "wikidata", "allow": ["core"] },
