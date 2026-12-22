@@ -126,9 +126,127 @@ describe("Commons.getFileInfo", () => {
           height: Option.some(600),
           mime: Option.some("image/jpeg"),
           size: Option.some(123456),
+          licence: Option.none(),
         }),
       );
       expect(urls[0]).toContain("titles=File%3ADouglas_adams_portrait.jpg");
+    }),
+  );
+
+  it.effect("reads the licence and attribution from extmetadata as plain text", () =>
+    Effect.gen(function* () {
+      const { urls, provideClient } = stubClient({
+        "prop=imageinfo": {
+          status: 200,
+          body: {
+            query: {
+              pages: {
+                "555": {
+                  title: "File:Douglas adams portrait.jpg",
+                  imageinfo: [
+                    {
+                      extmetadata: {
+                        LicenseShortName: { value: "CC BY-SA 2.0", source: "commons-desc-page" },
+                        LicenseUrl: { value: "https://creativecommons.org/licenses/by-sa/2.0" },
+                        UsageTerms: { value: "Creative Commons Attribution-Share Alike 2.0" },
+                        Artist: {
+                          value:
+                            '<a href="https://www.flickr.com/people/x">michael&nbsp;hughes</a> &amp; co &#8211; <script>x</script>',
+                        },
+                        Credit: { value: "<span>Own work</span>" },
+                        AttributionRequired: { value: "true" },
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      });
+      const result = yield* Commons.getFileInfo(
+        "commons.wikimedia.org",
+        "Douglas adams portrait.jpg",
+      ).pipe(provideClient);
+      expect(Option.flatMap(result, (info) => info.licence)).toEqual(
+        Option.some({
+          shortName: "CC BY-SA 2.0",
+          url: Option.some("https://creativecommons.org/licenses/by-sa/2.0"),
+          usageTerms: Option.some("Creative Commons Attribution-Share Alike 2.0"),
+          artist: Option.some("michael hughes & co – x"),
+          credit: Option.some("Own work"),
+          attributionRequired: Option.some(true),
+        }),
+      );
+      expect(urls[0]).toContain("iiprop=url%7Csize%7Cmime%7Cextmetadata");
+      expect(urls[0]).toContain("iiextmetadatafilter=LicenseShortName");
+    }),
+  );
+
+  it.effect("has no licence when the page names none", () =>
+    Effect.gen(function* () {
+      const { provideClient } = stubClient({
+        "prop=imageinfo": {
+          status: 200,
+          body: {
+            query: {
+              pages: {
+                "1": {
+                  title: "File:A.jpg",
+                  imageinfo: [{ extmetadata: { Artist: { value: "Someone" } } }],
+                },
+              },
+            },
+          },
+        },
+      });
+      const result = yield* Commons.getFileInfo("commons.wikimedia.org", "A.jpg").pipe(
+        provideClient,
+      );
+      expect(Option.flatMap(result, (info) => info.licence)).toEqual(Option.none());
+    }),
+  );
+
+  it.effect("drops a non-web licence URL, an unknown flag and a non-string value", () =>
+    Effect.gen(function* () {
+      const { provideClient } = stubClient({
+        "prop=imageinfo": {
+          status: 200,
+          body: {
+            query: {
+              pages: {
+                "2": {
+                  title: "File:B.jpg",
+                  imageinfo: [
+                    {
+                      extmetadata: {
+                        LicenseShortName: { value: "Public domain" },
+                        LicenseUrl: { value: "javascript:alert(1)" },
+                        AttributionRequired: { value: "maybe" },
+                        Artist: { value: 42 },
+                        Credit: "not an object",
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      });
+      const result = yield* Commons.getFileInfo("commons.wikimedia.org", "B.jpg").pipe(
+        provideClient,
+      );
+      expect(Option.flatMap(result, (info) => info.licence)).toEqual(
+        Option.some({
+          shortName: "Public domain",
+          url: Option.none(),
+          usageTerms: Option.none(),
+          artist: Option.none(),
+          credit: Option.none(),
+          attributionRequired: Option.none(),
+        }),
+      );
     }),
   );
 
