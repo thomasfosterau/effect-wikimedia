@@ -48,6 +48,10 @@
       "types": "./dist/edit/index.d.ts",
       "import": "./dist/edit/index.js"
     },
+    "./Analytics": {
+      "types": "./dist/analytics/index.d.ts",
+      "import": "./dist/analytics/index.js"
+    },
     "./Action": {
       "types": "./dist/action/index.d.ts",
       "import": "./dist/action/index.js"
