@@ -28,20 +28,21 @@ const page = Action.getWikitext("en.wikipedia.org", "Douglas Adams").pipe(
 
 Every namespace is exported from the package root and from its own subpath (`@thomasfosterau/effect-wikimedia/Action`), and tree-shakes independently.
 
-| Namespace        | For                                                                                                           |
-| ---------------- | ------------------------------------------------------------------------------------------------------------- |
-| `Core`           | The shared client (`WikimediaClient`), host validation, errors, the User-Agent and the `maxlag` retry policy. |
-| `Action`         | The Action API (`/w/api.php`): wikitext, page metadata, search, parse, listings, revisions, recent changes.   |
-| `Analytics`      | The Analytics API (AQS): page views, unique devices, edits, editors and new accounts over time; top lists.    |
-| `Rest`           | The REST API and Parsoid (`/w/rest.php/v1`): page and revision metadata, rendered HTML.                       |
-| `Edit`           | Page edits and Wikidata entity edits as an authenticated user, with CSRF tokens and conflict detection.       |
-| `Commons`        | Commons file URLs and file info.                                                                              |
-| `Wikidata`       | The typed Wikidata item and lexeme models, `wbgetentities` and `wbsearchentities`, or the Wikibase REST API.  |
-| `EventStreams`   | Wikimedia's change feeds (`recentchange`, `page-create`, …) as a typed `Stream` that resumes after a drop.    |
-| `Sparql`         | Wikidata Query Service (SPARQL) queries with typed result terms.                                              |
-| `Wikitext`       | A pure wikitext parser with a lossless serializer, queries, and views (sections, infoboxes, tables, …).       |
-| `Dumps`          | Wikidata JSON and MediaWiki XML dumps as constant-memory `Stream`s, multistream random access and workers.    |
-| `Reconciliation` | Match a label, identifier or article to Wikidata items, classify them, and pull their facts.                  |
+| Namespace        | For                                                                                                            |
+| ---------------- | -------------------------------------------------------------------------------------------------------------- |
+| `Core`           | The shared client (`WikimediaClient`), host validation, errors, the User-Agent and the `maxlag` retry policy.  |
+| `Action`         | The Action API (`/w/api.php`): wikitext, page metadata, search, parse, listings, revisions, recent changes.    |
+| `Analytics`      | The Analytics API (AQS): page views, unique devices, edits, editors and new accounts over time; top lists.     |
+| `Enterprise`     | Wikimedia Enterprise (with an account): articles on demand, project and snapshot metadata, streamed snapshots. |
+| `Rest`           | The REST API and Parsoid (`/w/rest.php/v1`): page and revision metadata, rendered HTML.                        |
+| `Edit`           | Page edits and Wikidata entity edits as an authenticated user, with CSRF tokens and conflict detection.        |
+| `Commons`        | Commons file URLs and file info.                                                                               |
+| `Wikidata`       | The typed Wikidata item and lexeme models, `wbgetentities` and `wbsearchentities`, or the Wikibase REST API.   |
+| `EventStreams`   | Wikimedia's change feeds (`recentchange`, `page-create`, …) as a typed `Stream` that resumes after a drop.     |
+| `Sparql`         | Wikidata Query Service (SPARQL) queries with typed result terms.                                               |
+| `Wikitext`       | A pure wikitext parser with a lossless serializer, queries, and views (sections, infoboxes, tables, …).        |
+| `Dumps`          | Wikidata JSON and MediaWiki XML dumps as constant-memory `Stream`s, multistream random access and workers.     |
+| `Reconciliation` | Match a label, identifier or article to Wikidata items, classify them, and pull their facts.                   |
 
 ## More
 

@@ -16,6 +16,9 @@
  * - **`Analytics`** — Wikimedia's Analytics API (AQS): page views, unique
  *   devices, edits, editors and new accounts, as time series and ranked
  *   lists.
+ * - **`Enterprise`** — Wikimedia Enterprise, with an Enterprise account:
+ *   current articles on demand, project and snapshot metadata, and whole
+ *   snapshots streamed article by article.
  * - **`Rest`** — the Core REST API / Parsoid surface (`/w/rest.php/v1/...`):
  *   parsed HTML for a title or revision, typed page/revision metadata.
  * - **`Commons`** — Commons file info and `Special:FilePath` URL
@@ -61,6 +64,7 @@ export * as Commons from "./commons.ts";
 export * as Core from "./core/index.ts";
 export * as Dumps from "./dumps/index.ts";
 export * as Edit from "./edit/index.ts";
+export * as Enterprise from "./enterprise/index.ts";
 export * as EventStreams from "./event-streams.ts";
 export * as Reconciliation from "./reconciliation/index.ts";
 export * as Rest from "./rest.ts";
