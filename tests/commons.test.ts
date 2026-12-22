@@ -8,9 +8,10 @@
 
 import { it } from "@effect/vitest";
 import { assertInstanceOf } from "@effect/vitest/utils";
-import { describe, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as R from "effect/Record";
 import { Commons, Core } from "../src/index.ts";
 import { stubClient } from "./helpers/client.ts";
 
@@ -331,5 +332,124 @@ describe("Commons.getFileInfo", () => {
         );
         expect(urls).toEqual([]);
       }),
+  );
+});
+
+// ── Structured data (MediaInfo) ──────────────────────────────────────────
+
+/** A depicts (P180) statement whose value is `qid`. */
+const depicts = (qid: string) => ({
+  mainsnak: {
+    snaktype: "value",
+    property: "P180",
+    datatype: "wikibase-item",
+    datavalue: { type: "wikibase-entityid", value: { "entity-type": "item", id: qid } },
+  },
+  type: "statement",
+  rank: "normal",
+});
+
+/**
+ * Commons as a route function: `File:Missing.jpg` does not exist,
+ * `File:Bare.jpg` (page 2) has no structured data, and every other file
+ * `File:N.jpg` is page `N + 100` with an English caption and a depicts
+ * statement.
+ */
+const commonsRoutes = (request: Request): Core.WikimediaTestResponse => {
+  const params = new URL(request.url).searchParams;
+  if (params.get("action") === "query") {
+    const asked = (params.get("titles") ?? "").split("|");
+    const normalized = asked
+      .filter((title) => title.includes("_"))
+      .map((from) => ({ from, to: from.replaceAll("_", " ") }));
+    const titles = asked.map((title) => title.replaceAll("_", " "));
+    return {
+      body: {
+        query: {
+          normalized,
+          pages: R.fromEntries(
+            titles.map((title, index) => {
+              if (title === "File:Missing.jpg") return [`-${index + 1}`, { title, missing: "" }];
+              const pageid = title.startsWith("File:Bare") ? 2 : Number(title.slice(5, -4)) + 100;
+              return [String(pageid), { pageid, title }];
+            }),
+          ),
+        },
+      },
+    };
+  }
+  const ids = (params.get("ids") ?? "").split("|");
+  return {
+    body: {
+      entities: R.fromEntries(
+        ids.map((id) =>
+          id === "M2"
+            ? [id, { id, missing: "" }]
+            : [
+                id,
+                {
+                  type: "mediainfo",
+                  id,
+                  labels: { en: { language: "en", value: `Caption of ${id}` } },
+                  statements: { P180: [depicts("Q42")] },
+                },
+              ],
+        ),
+      ),
+    },
+  };
+};
+
+describe("Commons.getStructuredData", () => {
+  it.effect("reads a file's captions and a depicts statement", () =>
+    Effect.gen(function* () {
+      const { provideClient } = stubClient(commonsRoutes);
+      const info = yield* Commons.getStructuredData("File:7.jpg").pipe(provideClient);
+      assert(Option.isSome(info));
+      expect(info.value.id).toBe("M107");
+      expect(info.value.captions).toEqual({ en: "Caption of M107" });
+      const [statement] = info.value.statements["P180"] ?? [];
+      expect(statement?.mainsnak).toMatchObject({
+        property: "P180",
+        value: { id: "Q42" },
+      });
+    }),
+  );
+
+  it.effect(
+    "is Some and empty for a file without structured data, and None for a missing file",
+    () =>
+      Effect.gen(function* () {
+        const { provideClient } = stubClient(commonsRoutes);
+        const [bare, missing] = yield* Effect.all(
+          [Commons.getStructuredData("Bare.jpg"), Commons.getStructuredData("Missing.jpg")],
+          { concurrency: 1 },
+        ).pipe(provideClient);
+        expect(bare).toEqual(Option.some({ id: "M2", captions: {}, statements: {} }));
+        expect(missing).toEqual(Option.none());
+      }),
+  );
+
+  it.effect("keys a file by the filename given when Commons normalises its title", () =>
+    Effect.gen(function* () {
+      const { provideClient } = stubClient(commonsRoutes);
+      const found = yield* Commons.getStructuredDataMany(["Bare_file.jpg", "9.jpg"]).pipe(
+        provideClient,
+      );
+      expect(R.keys(found)).toEqual(expect.arrayContaining(["9.jpg", "Bare_file.jpg"]));
+      expect(R.keys(found)).toHaveLength(2);
+      expect(found["Bare_file.jpg"]?.id).toBe("M2");
+    }),
+  );
+
+  it.effect("looks up 120 files with 3 wbgetentities requests, keyed by the filenames given", () =>
+    Effect.gen(function* () {
+      const { urls, provideClient } = stubClient(commonsRoutes);
+      const filenames = Array.from({ length: 120 }, (_, index) => `${index + 1}.jpg`);
+      const found = yield* Commons.getStructuredDataMany(filenames).pipe(provideClient);
+      expect(R.keys(found)).toHaveLength(120);
+      expect(found["120.jpg"]?.id).toBe("M220");
+      expect(urls.filter((url) => url.includes("action=wbgetentities"))).toHaveLength(3);
+    }),
   );
 });
