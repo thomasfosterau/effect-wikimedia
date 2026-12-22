@@ -37,6 +37,7 @@ const MARKERS = {
   ],
   commons: ["Commons.getFileInfo"],
   analytics: ["Analytics.pageviewsPerArticle", "Analytics.editsPerPage", "Analytics.uniqueDevices"],
+  enterprise: ["Enterprise.article", "Enterprise.snapshot", "api.enterprise.wikimedia.com"],
   wikidata: ["Wikidata.getEntities", "Wikidata.searchEntities"],
   sparql: ["Sparql.query"],
   edit: ["Edit.page", "Edit.entity", "Edit.csrfToken"],
@@ -61,6 +62,7 @@ type Surface =
   | "Rest"
   | "Commons"
   | "Analytics"
+  | "Enterprise"
   | "Wikidata"
   | "Sparql"
   | "Edit"
@@ -84,6 +86,7 @@ const bundleImporting = Effect.fn("bundleImporting")(function* (namespace: Surfa
     Rest: `import { Rest } from "./index";\nconsole.log(Rest.getPageMetadata, Rest.getRevisionMetadata, Rest.getParsedHtml, Rest.getRevisionHtml);\n`,
     Commons: `import { Commons } from "./index";\nconsole.log(Commons.getFileInfo, Commons.filePathUrl);\n`,
     Analytics: `import { Analytics } from "./index";\nconsole.log(Analytics.pageviewsPerArticle, Analytics.editsPerPage, Analytics.uniqueDevices);\n`,
+    Enterprise: `import { Enterprise } from "./index";\nconsole.log(Enterprise.article, Enterprise.snapshot, Enterprise.downloadSnapshot, Enterprise.EnterpriseClient);\n`,
     Wikidata: `import { Wikidata } from "./index";\nconsole.log(Wikidata.getEntities, Wikidata.searchEntities);\n`,
     Sparql: `import { Sparql } from "./index";\nconsole.log(Sparql.query, Sparql.hasLimitClause);\n`,
     Edit: `import { Edit } from "./index";\nconsole.log(Edit.page, Edit.entity, Edit.csrfToken);\n`,
@@ -132,6 +135,7 @@ const SURFACES: readonly {
     own: MARKERS.action,
     foreign: [
       MARKERS.analytics,
+      MARKERS.enterprise,
       MARKERS.edit,
       MARKERS.eventStreams,
       MARKERS.rest,
@@ -148,6 +152,7 @@ const SURFACES: readonly {
     own: MARKERS.rest,
     foreign: [
       MARKERS.analytics,
+      MARKERS.enterprise,
       MARKERS.edit,
       MARKERS.eventStreams,
       MARKERS.action,
@@ -164,6 +169,7 @@ const SURFACES: readonly {
     own: MARKERS.commons,
     foreign: [
       MARKERS.analytics,
+      MARKERS.enterprise,
       MARKERS.edit,
       MARKERS.eventStreams,
       MARKERS.action,
@@ -180,6 +186,7 @@ const SURFACES: readonly {
     own: MARKERS.wikidata,
     foreign: [
       MARKERS.analytics,
+      MARKERS.enterprise,
       MARKERS.edit,
       MARKERS.eventStreams,
       MARKERS.action,
@@ -196,6 +203,7 @@ const SURFACES: readonly {
     own: MARKERS.sparql,
     foreign: [
       MARKERS.analytics,
+      MARKERS.enterprise,
       MARKERS.edit,
       MARKERS.eventStreams,
       MARKERS.action,
@@ -213,6 +221,7 @@ const SURFACES: readonly {
     own: MARKERS.edit,
     foreign: [
       MARKERS.analytics,
+      MARKERS.enterprise,
       MARKERS.eventStreams,
       MARKERS.action,
       MARKERS.rest,
@@ -229,6 +238,7 @@ const SURFACES: readonly {
     own: MARKERS.eventStreams,
     foreign: [
       MARKERS.analytics,
+      MARKERS.enterprise,
       MARKERS.edit,
       MARKERS.action,
       MARKERS.rest,
@@ -248,6 +258,7 @@ const SURFACES: readonly {
     own: MARKERS.dumps,
     foreign: [
       MARKERS.analytics,
+      MARKERS.enterprise,
       MARKERS.edit,
       MARKERS.eventStreams,
       MARKERS.action,
@@ -266,6 +277,7 @@ const SURFACES: readonly {
     own: MARKERS.reconciliation,
     foreign: [
       MARKERS.analytics,
+      MARKERS.enterprise,
       MARKERS.edit,
       MARKERS.eventStreams,
       MARKERS.rest,
@@ -279,6 +291,24 @@ const SURFACES: readonly {
     namespace: "Analytics",
     own: MARKERS.analytics,
     foreign: [
+      MARKERS.enterprise,
+      MARKERS.edit,
+      MARKERS.eventStreams,
+      MARKERS.action,
+      MARKERS.rest,
+      MARKERS.commons,
+      MARKERS.wikidata,
+      MARKERS.sparql,
+      MARKERS.dumps,
+      MARKERS.reconciliation,
+      MARKERS.wikitext,
+    ],
+  },
+  {
+    namespace: "Enterprise",
+    own: MARKERS.enterprise,
+    foreign: [
+      MARKERS.analytics,
       MARKERS.edit,
       MARKERS.eventStreams,
       MARKERS.action,
@@ -297,6 +327,7 @@ const SURFACES: readonly {
     own: MARKERS.wikitext,
     foreign: [
       MARKERS.analytics,
+      MARKERS.enterprise,
       MARKERS.edit,
       MARKERS.eventStreams,
       MARKERS.action,

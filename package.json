@@ -52,6 +52,10 @@
       "types": "./dist/analytics/index.d.ts",
       "import": "./dist/analytics/index.js"
     },
+    "./Enterprise": {
+      "types": "./dist/enterprise/index.d.ts",
+      "import": "./dist/enterprise/index.js"
+    },
     "./Action": {
       "types": "./dist/action/index.d.ts",
       "import": "./dist/action/index.js"

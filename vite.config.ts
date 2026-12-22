@@ -220,6 +220,7 @@ export default defineConfig({
           "effect/no-runtime-typeof": "off",
           "effect/no-unsafe-dictionary-type": "off",
           "effect/prefer-arr-match": "off",
+          "oxc/no-accumulating-spread": "off",
           "effect/prefer-effect-is": "off",
           "effect/prefer-option-over-null": "off",
           "effect/use-command-executor-service": "off",
@@ -251,6 +252,17 @@ export default defineConfig({
         files: ["src/wikitext/cursor.ts"],
         rules: {
           "effect/imperative-loops": "off",
+        },
+      },
+      // The tar reader walks each downloaded chunk with a mutable offset,
+      // copying nothing it passes on; `Arr` would allocate per block.
+      {
+        files: ["src/enterprise/archive.ts"],
+        rules: {
+          "effect/imperative-loops": "off",
+          "effect/no-length-comparison": "off",
+          "effect/prefer-arr-match": "off",
+          "oxc/no-accumulating-spread": "off",
         },
       },
       // These tests' subject is Node itself (real Node streams; forced GC).
