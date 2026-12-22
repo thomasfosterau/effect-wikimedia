@@ -4,6 +4,12 @@
 catalogMode: strict
 
 catalog:
+  # alchemy.run.ts only. Each `@alchemy.run/*` peers on the exact `alchemy`, so they move together.
+  "@alchemy.run/cloudflare": 2.0.0-beta.87
+  "@alchemy.run/github": 2.0.0-beta.87
+  # alchemy.run.ts's security settings.
+  "@thomasfosterau/alchemy-github": ^0.1.0
+  alchemy: 2.0.0-beta.87
   "@changesets/cli": ^3.0.3
   "@effect/docgen": ^4.1.4
   "@effect/language-service": ^0.87.3
@@ -46,12 +52,17 @@ catalogs:
     effect: ^4.0.0
 
 overrides:
+  # One copy, at the release `@alchemy.run/github` beta.87 uses. Move it with
+  # alchemy; beta.88 uses the one alchemy-github asks for, so drop it then.
+  "@thomasfosterau/alchemy-github>@distilled.cloud/github": 1.0.0-rc.20
   # Two copies of `effect` break `Context` / `Layer` / `Schema` identity.
   effect: "catalog:"
   vite@*: "catalog:"
   vitest@*: "catalog:"
 
 allowBuilds:
+  # Under `@alchemy.run/cloudflare`; its binary is an optional dependency.
+  workerd: false
   # tests/tree-shaking.test.ts runs a real esbuild bundle.
   esbuild: true
   msgpackr-extract: false

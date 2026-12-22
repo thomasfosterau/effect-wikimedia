@@ -107,6 +107,8 @@
     "@thomasfosterau/effect-parse": "catalog:"
   },
   "devDependencies": {
+    "@alchemy.run/cloudflare": "catalog:",
+    "@alchemy.run/github": "catalog:",
     "@changesets/cli": "catalog:",
     "@effect/docgen": "catalog:",
     "@effect/language-service": "catalog:",
@@ -114,10 +116,12 @@
     "@effect/tsgo": "catalog:",
     "@effect/vitest": "catalog:",
     "@enfect/oxlint": "catalog:",
+    "@thomasfosterau/alchemy-github": "catalog:",
     "@types/node": "catalog:",
     "@types/unbzip2-stream": "catalog:",
     "@typescript/native": "catalog:",
     "@vitest/coverage-istanbul": "catalog:",
+    "alchemy": "catalog:",
     "effect": "catalog:",
     "esbuild": "catalog:",
     "fallow": "catalog:",
