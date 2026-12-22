@@ -35,6 +35,9 @@ interface Sent {
 
 type Handler = (request: Sent) => Response;
 
+const hostOf = (url: string) => new URL(url).host;
+const isAuth = (url: string) => hostOf(url) === "auth.enterprise.wikimedia.com";
+
 type Json = Schema.Json;
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -111,7 +114,7 @@ const stub = (
       Layer.sync(Enterprise.RequestsPerSecond)(() => options.perSecond ?? Number.POSITIVE_INFINITY),
     ),
   );
-  const apiCalls = () => sent.filter((s) => s.url.startsWith("https://api.enterprise"));
+  const apiCalls = () => sent.filter((s) => hostOf(s.url) === "api.enterprise.wikimedia.com");
   return { sent, apiCalls, counts: auth.counts, provide: provideLayer(layer) };
 };
 
@@ -194,7 +197,7 @@ describe("Enterprise authentication", () => {
         auth: {
           counts: { login: 0, refresh: 0, revoke: 0 },
           handle: (request) =>
-            request.url.includes("auth.enterprise")
+            isAuth(request.url)
               ? Option.some(json({ message: "bad credentials" }, 401))
               : Option.none(),
         },
@@ -463,7 +466,7 @@ describe("Enterprise snapshot downloads", () => {
         "Chipmunk",
         "Marmot",
       ]);
-      const [first, second] = server.sent.filter((s) => !s.url.includes("auth.enterprise"));
+      const [first, second] = server.sent.filter((s) => !isAuth(s.url));
       expect(first?.url).toBe(
         "https://api.enterprise.wikimedia.com/v2/snapshots/enwiki_namespace_0/download",
       );
@@ -626,8 +629,7 @@ describe("Enterprise failures and full records", () => {
             stub(() => json([]), {
               auth: {
                 counts: { login: 0, refresh: 0, revoke: 0 },
-                handle: (request) =>
-                  request.url.includes("auth.enterprise") ? Option.some(answer()) : Option.none(),
+                handle: (request) => (isAuth(request.url) ? Option.some(answer()) : Option.none()),
               },
             }).provide(Enterprise.projects()),
           ),
