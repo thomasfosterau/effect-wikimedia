@@ -1,5 +1,13 @@
 # @thomasfosterau/effect-wikimedia
 
+## 0.16.0
+
+### Minor Changes
+
+- b477a17: Add the `Analytics` namespace (`@thomasfosterau/effect-wikimedia/Analytics`) for Wikimedia's Analytics API (AQS): page views per article and per project, top pages by project and by country, the countries a project's views come from, unique devices, edits, bytes changed, new and edited pages, active editors, new accounts, and the most-edited pages and most active editors. A range or day AQS has no data for gives an empty array rather than an error. The host allowlist now accepts the bare `wikimedia.org`, which serves the API, and `InvalidRequest` gains the kinds `project`, `country` and `range`.
+- 9519ef6: Add `Commons.getStructuredData` and `Commons.getStructuredDataMany`, which read a Commons file's structured data (its MediaInfo entity): captions by language and statements such as depicts (P180). Up to 50 files share one title lookup and one `wbgetentities` request. A file that exists without structured data gives an empty `MediaInfo`, and a missing file gives `None` (or no key).
+- 927c4f1: Add `Enterprise`, a client for Wikimedia Enterprise. With an Enterprise account (`EnterpriseAuth.layer`, which logs in, refreshes and revokes tokens itself), `article` looks an article up on demand across projects, `projects`, `snapshots` and `chunks` read their metadata, and `downloadSnapshot` / `downloadChunk` stream a snapshot's articles as they download, gunzipped and unpacked without holding the archive in memory. Requests keep to the account's rate (`RequestsPerSecond`, 10 by default).
+
 ## 0.15.0
 
 ### Minor Changes
