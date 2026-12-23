@@ -35,7 +35,7 @@ Every external version lives in the `pnpm-workspace.yaml` catalog; never edit on
 - Errors are `Schema.TaggedError` classes with a brand type argument. Relative imports carry `.ts`.
 - Fix lint findings in code; a rule is relaxed only in `vite.config.ts`, scoped, with its reason.
 - Comments: a short file header only where it adds context; doc comments on exports where they add to IntelliSense (description first, then tags; TypeDoc needs every export documented and every `{@link}` resolvable in the published surface). Inline comments only for the non-obvious. No references to issues, PRs or history.
-- Tests follow the shared [testing policy](https://github.com/thomasfosterau/create/blob/trunk/docs/testing.md). They take `it` / `layer` from `@effect/vitest` and the rest from `vite-plus/test`. Never hit the network: use the fixtures in `tests/fixtures/` and stub `FetchHttpClient.Fetch`. Test logic and edge cases, not what the type system already checks.
+- Tests follow the shared [testing policy](https://github.com/thomasfosterau/create/blob/trunk/docs/testing.md). They take `it` / `layer` from `@effect/vitest` and the rest from `vite-plus/test`. Never hit the network: use the fixtures in `tests/fixtures/` and stub `FetchHttpClient.Fetch`. `tests/fuzz.test.ts` feeds the parsers seeded mutations of valid input and lists the seeds that fail: add a new parser to it, and run it for longer after changing one (`FUZZ_RUNS=20000`). A bug it finds gets a test of its own. Test logic and edge cases, not what the type system already checks.
 
 ## Before pushing
 
