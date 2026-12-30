@@ -19,7 +19,7 @@ catalog:
   # oxlint and tsrs versions in the `components` table of
   # node_modules/@effect/tsgo/dist/effect-tsgo.cjs, and fails `vp install`
   # on any other. Moves with `@typescript/native` and `vite-plus`.
-  "@effect/tsgo": 0.80.0
+  "@effect/tsgo": 0.81.1
   "@enfect/oxlint": 0.10.0
   "@effect/vitest": 4.2.2
   "@types/node": ^26.1.2
