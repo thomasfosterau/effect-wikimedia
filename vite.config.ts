@@ -61,7 +61,11 @@ export default defineConfig({
       docgen: "typedoc",
       // `--no-cache` leaves invalidation to the Vite+ task cache.
       fallow: {
-        command: ["fallow dead-code --no-cache", "fallow dupes --no-cache --fail-on-issues"],
+        command: [
+          "fallow dead-code --no-cache",
+          "fallow architecture --no-cache",
+          "fallow duplication --no-cache --fail-on-findings",
+        ],
       },
       // `--complexity` skips git-churn hotspots, which the task cache can't
       // fingerprint.

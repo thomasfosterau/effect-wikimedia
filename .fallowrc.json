@@ -52,18 +52,35 @@
   },
   "rules": {
     "boundary-violation": "error",
-    "unused-dev-dependencies": "error",
-    "unused-catalog-entries": "error"
+    "unused-dev-dependency": "error",
+    "unused-catalog-entry": "error",
+    "boundary-coverage": "error",
+    "boundary-call-violation": "error",
+    // Fallow 4 only warns on these by default; here they fail the audit.
+    "unused-file": "error",
+    "unused-enum-member": "error",
+    "unused-class-member": "error",
+    "unresolved-import": "error",
+    "duplicate-export": "error",
+    "complexity": "error",
+    "unresolved-catalog-reference": "error",
+    "misconfigured-dependency-override": "error"
   },
   // CRAP scores need the coverage `vp run test:unit` writes.
   "health": {
     "coverage": "coverage/coverage-final.json"
   },
-  "duplicates": {
+  "duplication": {
     "ignoredClones": [
       // src/action/: two near-identical request builders.
-      "dup:f34feed5:2"
-    ]
+      "dup:7377994ef34feed5:2"
+    ],
+    "mode": "exact",
+    "ignoreSymlinks": false,
+    "tests": {
+      "ignore": false
+    },
+    "ignore": ["**/*.test.*"]
   },
   "failOnParseError": true
 }
