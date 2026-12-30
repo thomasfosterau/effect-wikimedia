@@ -247,6 +247,7 @@ export default defineConfig({
           // Node's `isReadable` / `isWritable` take a `Duplex`, so a
           // structural `NodeDuplexLike` must be viewed as one to be checked.
           "effect/casting-awareness": "off",
+          "typescript/no-unsafe-class-instance-assignment": "off",
           "typescript/no-unsafe-type-assertion": "off",
         },
       },
