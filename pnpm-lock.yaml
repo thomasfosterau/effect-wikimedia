@@ -2334,8 +2334,8 @@ packages:
     resolution: {integrity: sha512-XjH1AECxf0giL2V1aU8vKyRR2ppRUb5c0EvT7zuJTokQ74bNo52zOtghqdWIqrhUD79fo3x0WfKZdOqxF6LG1Q==}
     engines: {node: '>=18'}
 
-  glob@14.0.6:
-    resolution: {integrity: sha512-OwXjVP2svY5EyLY75Vek96C8qK43gqrt4xsZ+qSILdnaEiJPXkd62mcfUSNx/TQErQRdu5uM5kF67sfONragKw==}
+  glob@14.0.9:
+    resolution: {integrity: sha512-b/6Wnp44YaDWEjgsUduPeOq2X/1/ZvhRpSOwKI5+QpCtLKGpCydMXuQDcmiqFOVosTOoI+g7vXwZrmpz9bU9Lw==}
     engines: {node: 18 || 20 || >=22}
 
   gray-matter@3.1.1:
@@ -3330,7 +3330,7 @@ snapshots:
       chalk: 6.0.1
       doctrine: 3.0.0
       effect: 4.2.2
-      glob: 14.0.6
+      glob: 14.0.9
       prettier: 3.10.1
       ts-morph: 28.0.0
       tsconfck: 3.1.6(@typescript/typescript6@6.0.2)
@@ -4526,7 +4526,7 @@ snapshots:
 
   get-east-asian-width@1.7.0: {}
 
-  glob@14.0.6:
+  glob@14.0.9:
     dependencies:
       minimatch: 11.0.9
       minipass: 7.1.3
