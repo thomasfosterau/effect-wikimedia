@@ -5,11 +5,11 @@ catalogMode: strict
 
 catalog:
   # alchemy.run.ts only. Each `@alchemy.run/*` peers on the exact `alchemy`, so they move together.
-  "@alchemy.run/cloudflare": 2.0.0-beta.87
-  "@alchemy.run/github": 2.0.0-beta.87
+  "@alchemy.run/cloudflare": 2.0.0-beta.88
+  "@alchemy.run/github": 2.0.0-beta.88
   # alchemy.run.ts's security settings.
   "@thomasfosterau/alchemy-github": ^0.1.1
-  alchemy: 2.0.0-beta.87
+  alchemy: 2.0.0-beta.88
   "@changesets/cli": ^3.0.3
   "@effect/docgen": ^4.1.4
   "@effect/language-service": ^0.87.3
