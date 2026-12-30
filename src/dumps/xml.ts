@@ -619,7 +619,10 @@ export class XmlPageReader {
       if (Option.isSome(this.capturing)) this.appendText(token.value);
       return;
     }
-    if (token.t === "open") return this.onOpen(token.name, out, token.attributes);
+    if (token.t === "open") {
+      this.onOpen(token.name, out, token.attributes);
+      return;
+    }
     this.onClose(token.name, out);
   }
 
@@ -641,11 +644,13 @@ export class XmlPageReader {
       // A new page while a revision is still open means the previous one was
       // never closed — emit it as malformed rather than dropping it silently.
       this.flushPendingRevision(out, "revision not closed before end of page");
-      return this.startPage();
+      this.startPage();
+      return;
     }
     if (name === "revision") {
       this.flushPendingRevision(out, "revision not closed before next revision");
-      return this.startRevision();
+      this.startRevision();
+      return;
     }
     if (this.onRevisionMarker(name)) return;
     if (name === "redirect") {
