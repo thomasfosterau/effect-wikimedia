@@ -66,6 +66,8 @@
     "unresolved-catalog-reference": "error",
     "misconfigured-dependency-override": "error"
   },
+  // Coverage never instruments the test files, so their CRAP scores are guesses.
+  "overrides": [{ "files": ["tests/**"], "rules": { "high-crap-score": "off" } }],
   // CRAP scores need the coverage `vp run test:unit` writes.
   "health": {
     "coverage": "coverage/coverage-final.json"
