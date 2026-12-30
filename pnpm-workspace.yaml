@@ -29,7 +29,7 @@ catalog:
   effect: 4.2.2
   "@thomasfosterau/effect-parse": ^0.7.0
   esbuild: ^0.28.1
-  fallow: 3.48.0
+  fallow: 4.1.0
   # Runs on the TS6 JS API (the `typescript` alias below).
   typedoc: ^0.28.20
   # TypeScript 6/7 side by side: JS-API consumers (the language service,
