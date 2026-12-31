@@ -340,7 +340,8 @@ export interface XmlTokenization {
 
 // One lexeme of a buffer holding no partial tag: a whole tag, from `<` to the
 // first `>` after it (which may span a stray `<`), or a maximal run of text.
-const XML_TOKEN_RE = /<[^>]*>|[^<]+/g;
+// Such a buffer never needs the `$`; it keeps matching linear on any input.
+const XML_TOKEN_RE = /<[^>]*(?:>|$)|[^<]+/g;
 
 /**
  * Scans a buffer into complete tokens plus the unconsumed tail (`rest`) to
