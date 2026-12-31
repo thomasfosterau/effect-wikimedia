@@ -6,9 +6,9 @@
  */
 
 import * as Struct from "effect/Struct";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { layer } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -39,10 +39,13 @@ layer(NodeServices.layer)("parse with an offset", (it) => {
         const before = allNodes(plain);
         const after = allNodes(shifted);
         expect(after).toHaveLength(before.length);
-        Arr.forEach(Arr.zip(before, after), ([a, b]) => {
-          expect(Struct.get(b, "_tag")).toBe(Struct.get(a, "_tag"));
-          expect(b.span).toEqual({ start: a.span.start + 1000, end: a.span.end + 1000 });
-          expect(serializeNodes([b])).toBe(serializeNodes([a]));
+        Array.forEach(Array.zip(before, after), ([firstNode, secondNode]) => {
+          expect(Struct.get(secondNode, "_tag")).toBe(Struct.get(firstNode, "_tag"));
+          expect(secondNode.span).toEqual({
+            start: firstNode.span.start + 1000,
+            end: firstNode.span.end + 1000,
+          });
+          expect(serializeNodes([secondNode])).toBe(serializeNodes([firstNode]));
         });
       }),
   );
@@ -50,18 +53,18 @@ layer(NodeServices.layer)("parse with an offset", (it) => {
   it("gives a <ref> body spans in its page, so the page's text slices to each node", () => {
     const page =
       "Ada wrote notes.<ref>See [[Charles Babbage]] and {{cite book|title=Notes}}.</ref> End.";
-    const ref = filter(parse(page), P.isTagged("Tag")).find(
-      (node): node is Tag => P.isTagged(node, "Tag") && node.name === "ref",
+    const ref = filter(parse(page), Predicate.isTagged("Tag")).find(
+      (node): node is Tag => Predicate.isTagged(node, "Tag") && node.name === "ref",
     );
     expect(ref).toBeDefined();
     if (ref === undefined || Option.isNone(ref.rawContent)) return;
     const offset = page.indexOf(ref.rawContent.value);
     const body = parse(ref.rawContent.value, { offset });
-    const link = filter(body, P.isTagged("Wikilink"))[0];
+    const link = filter(body, Predicate.isTagged("Wikilink"))[0];
     expect(link).toBeDefined();
     if (link === undefined) return;
     expect(page.slice(link.span.start, link.span.end)).toBe("[[Charles Babbage]]");
-    Arr.forEach(allNodes(body), (node) => {
+    Array.forEach(allNodes(body), (node) => {
       expect(page.slice(node.span.start, node.span.end)).toBe(serializeNodes([node]));
     });
   });

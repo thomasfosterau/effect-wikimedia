@@ -1,14 +1,14 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
 import * as Result from "effect/Result";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import {
   requireTitle,
   type RetryOptions,
@@ -42,7 +42,7 @@ const spaced = (title: string): string => title.replaceAll("_", " ");
 /** A rename list as a `from → to` map, keyed and valued by {@link spaced} titles. */
 const renameMap = (renames: typeof TitleRenames.Type = []): HashMap.HashMap<string, string> =>
   HashMap.fromIterable(
-    Arr.filterMap(renames, (rename) =>
+    Array.filterMap(renames, (rename) =>
       Option.match(
         Option.zipWith(
           Option.fromUndefinedOr(rename?.from),
@@ -62,21 +62,21 @@ const renameMap = (renames: typeof TitleRenames.Type = []): HashMap.HashMap<stri
  */
 const responseFor = (response: ArticleResponse, title: string): ArticleResponse => {
   const query = response.query;
-  const renames = Arr.map([query?.normalized, query?.converted, query?.redirects], renameMap);
-  const target = Arr.reduce(Arr.range(1, MAX_TITLE_RENAMES), spaced(title), (current) =>
+  const renames = Array.map([query?.normalized, query?.converted, query?.redirects], renameMap);
+  const target = Array.reduce(Array.range(1, MAX_TITLE_RENAMES), spaced(title), (current) =>
     Option.getOrElse(
-      Arr.findFirst(renames, (renamed) => HashMap.get(renamed, current)),
+      Array.findFirst(renames, (renamed) => HashMap.get(renamed, current)),
       () => current,
     ),
   );
-  const entry = Arr.findFirst(R.toEntries(query?.pages ?? {}), ([, candidate]) =>
+  const entry = Array.findFirst(Record.toEntries(query?.pages ?? {}), ([, candidate]) =>
     Option.exists(Option.fromUndefinedOr(candidate.title), (found) => spaced(found) === target),
   );
   return {
     query: {
       pages: Option.match(entry, {
         onNone: () => ({}),
-        onSome: ([key, found]) => R.singleton(key, found),
+        onSome: ([key, found]) => Record.singleton(key, found),
       }),
     },
   };
@@ -88,10 +88,10 @@ const titlesParamLength = (titles: readonly string[]): number =>
 
 /** Splits `titles` into runs whose `titles` parameter stays within {@link MAX_TITLES_PARAM_LENGTH}. */
 const chunkTitles = (titles: readonly string[]): ReadonlyArray<readonly string[]> =>
-  Arr.reduce(titles, Arr.empty<readonly string[]>(), (chunks, title) =>
+  Array.reduce(titles, Array.empty<readonly string[]>(), (chunks, title) =>
     Option.match(
       Option.filter(
-        Arr.last(chunks),
+        Array.last(chunks),
         (run) => titlesParamLength([...run, title]) <= MAX_TITLES_PARAM_LENGTH,
       ),
       {
@@ -145,7 +145,7 @@ const fetchArticles = (
       { concurrency: 1 },
     ),
     (answers) =>
-      Arr.reduce(answers, HashMap.empty<string, ArticleResponse>(), (merged, next) =>
+      Array.reduce(answers, HashMap.empty<string, ArticleResponse>(), (merged, next) =>
         HashMap.union(merged, next),
       ),
   );
@@ -165,12 +165,12 @@ const answersFor = (
 ): Effect.Effect<ArticleAnswers, WikimediaError> => {
   if (chunk.length === 1)
     return Effect.succeed(
-      HashMap.fromIterable(Arr.map(chunk, (title) => [title, response] as const)),
+      HashMap.fromIterable(Array.map(chunk, (title) => [title, response] as const)),
     );
   const answers = HashMap.fromIterable(
-    Arr.map(chunk, (title) => [title, responseFor(response, title)] as const),
+    Array.map(chunk, (title) => [title, responseFor(response, title)] as const),
   );
-  const incomplete = Arr.filter(
+  const incomplete = Array.filter(
     chunk,
     (title) =>
       response.continue !== undefined &&
@@ -179,7 +179,7 @@ const answersFor = (
         query.incomplete,
       ),
   );
-  return Arr.match(incomplete, {
+  return Array.match(incomplete, {
     onEmpty: () => Effect.succeed(answers),
     onNonEmpty: (again) =>
       again.length === chunk.length
@@ -219,7 +219,7 @@ const articleResolver = (query: ArticleQuery) =>
         client,
         host,
         query,
-        Arr.dedupe(Arr.map(entries, (entry) => entry.request.title)),
+        Array.dedupe(Array.map(entries, (entry) => entry.request.title)),
         retry,
       ).pipe(
         Effect.exit,
@@ -278,6 +278,7 @@ const queryArticle = Effect.fnUntraced(function* (
     new GetArticle({ host, title: validTitle, retry: Option.fromUndefinedOr(retry) }),
     resolver,
   );
+
   return { validTitle, response };
 });
 
@@ -337,6 +338,7 @@ export const getWikibaseItem = Effect.fn("Action.getWikibaseItem")(function* (
   retry?: RetryOptions,
 ) {
   const { validTitle, response } = yield* queryArticle(itemResolver, host, title, retry);
+
   return normaliseWikibaseItem(response, validTitle);
 });
 
@@ -389,7 +391,10 @@ export function normaliseLeadExtract(
 ): Option.Option<LeadExtract> {
   return Option.flatMap(storedPage(response.query?.pages), (page) =>
     Option.map(
-      Option.filter(Option.map(Option.fromUndefinedOr(page.extract), Str.trim), Str.isNonEmpty),
+      Option.filter(
+        Option.map(Option.fromUndefinedOr(page.extract), String.trim),
+        String.isNonEmpty,
+      ),
       (text): LeadExtract => ({
         pageId: toNonNegativeInt(page.pageid),
         title: Option.getOrElse(sanitiseText(page.title), () => title),
@@ -421,5 +426,6 @@ export const getLeadExtract = Effect.fn("Action.getLeadExtract")(function* (
   retry?: RetryOptions,
 ) {
   const { validTitle, response } = yield* queryArticle(leadResolver, host, title, retry);
+
   return normaliseLeadExtract(response, validTitle);
 });

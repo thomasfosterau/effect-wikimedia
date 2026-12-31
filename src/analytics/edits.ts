@@ -1,4 +1,4 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { RetryOptions } from "../core/index.ts";
@@ -142,7 +142,8 @@ export const topEditedPages = Effect.fn("Analytics.topEditedPages")(function* (
   retry?: RetryOptions,
 ) {
   const rows = yield* getTop("edited-pages", "page_title", options, retry);
-  return Arr.flatMap(rows, ({ subject, rank, value }) =>
+
+  return Array.flatMap(rows, ({ subject, rank, value }) =>
     Option.toArray(
       Option.map(subject, (title): Ranked<string> => ({
         subject: title.replaceAll("_", " "),

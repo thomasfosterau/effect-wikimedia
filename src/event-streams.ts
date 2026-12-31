@@ -9,14 +9,14 @@
  * @module
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as Metric from "effect/Metric";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -172,19 +172,19 @@ const fromSseFailure = (failure: Sse.Retry | Sse.SseError): Effect.Effect<never,
  * ```
  */
 export const stream = <S extends Schema.Top>(
-  names: Arr.NonEmptyReadonlyArray<StreamName>,
+  names: Array.NonEmptyReadonlyArray<StreamName>,
   schema: S,
   options?: StreamOptions<S["Type"]>,
 ): Stream.Stream<StreamEvent<S["Type"]>, WikimediaError, WikimediaClient | S["DecodingServices"]> =>
   Stream.unwrap(
     Effect.gen(function* () {
-      const invalid = Arr.findFirst(names, (name) => !STREAM_NAME.test(name));
+      const invalid = Array.findFirst(names, (name) => !STREAM_NAME.test(name));
       if (Option.isSome(invalid)) {
         return yield* new InvalidRequest({ kind: "streamName", value: invalid.value });
       }
       const client = yield* WikimediaClient;
       const since = Option.fromNullishOr(options?.since);
-      const lastId = yield* Ref.make(Option.filter(since, P.isString));
+      const lastId = yield* Ref.make(Option.filter(since, Predicate.isString));
       const startParams = Option.match(Option.filter(since, DateTime.isDateTime), {
         onNone: () => ({}),
         onSome: (time) => ({ since: DateTime.formatIso(time) }),
@@ -202,6 +202,7 @@ export const stream = <S extends Schema.Top>(
           if (isCanary(body)) return Option.none();
           const event = yield* decodeEvent(body);
           if (sse.id !== undefined) yield* Ref.set(lastId, Option.some(sse.id));
+
           return keep(event)
             ? Option.some<StreamEvent<S["Type"]>>({ id: LastEventId.make(sse.id ?? ""), event })
             : Option.none();
@@ -243,7 +244,7 @@ export const stream = <S extends Schema.Top>(
               Stream.pipeThroughChannel(Sse.decode({ maxEventSize: MAX_EVENT_SIZE })),
               Stream.catchIf(
                 (failure): failure is Sse.Retry | Sse.SseError =>
-                  Sse.Retry.is(failure) || P.isTagged(failure, "SseError"),
+                  Sse.Retry.is(failure) || Predicate.isTagged(failure, "SseError"),
                 (failure) => Stream.fromEffect(fromSseFailure(failure)),
               ),
               Stream.concat(Stream.fail(closed)),

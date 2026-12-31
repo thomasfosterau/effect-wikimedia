@@ -3,7 +3,7 @@ import * as Metric from "effect/Metric";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 
 /**
  * Counts the response leaves {@link lenient} dropped because they didn't
@@ -62,7 +62,7 @@ export const MAX_TEXT_FIELD_LENGTH = 4000;
 export function sanitiseText(value?: string): Option.Option<string> {
   if (value === undefined) return Option.none();
   const trimmed = value.trim();
-  return Str.isEmpty(trimmed)
+  return String.isEmpty(trimmed)
     ? Option.none()
     : Option.some(trimmed.slice(0, MAX_TEXT_FIELD_LENGTH));
 }

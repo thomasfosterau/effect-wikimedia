@@ -52,7 +52,7 @@
  * @module wikitext/entities
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as HashMap from "effect/HashMap";
 
 const DATA = `
@@ -320,7 +320,7 @@ ff=yuml 17a=zacute 17e=zcaron 437=zcy 17c=zdot 3b6=zeta 1d537=zfr 436=zhcy 21dd=
 
 function buildTable(data: string): HashMap.HashMap<string, string> {
   return HashMap.fromIterable(
-    Arr.flatMap(data.trim().split(/\s+/), (entry) => {
+    Array.flatMap(data.trim().split(/\s+/), (entry) => {
       const [codePoints = "", names = ""] = entry.split("=");
       const text = String.fromCodePoint(
         ...codePoints.split(",").map((hex) => Number.parseInt(hex, 16)),

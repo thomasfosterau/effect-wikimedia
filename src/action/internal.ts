@@ -1,6 +1,6 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { lenientField, type WikimediaRequest } from "../core/index.ts";
 
@@ -39,10 +39,10 @@ export const pageEntryFields = {
 
 /** The first page entry that names a stored page: not `missing`, `invalid` or `special`. */
 export function storedPage<A extends PageFlags>(
-  pages?: R.ReadonlyRecord<string, A>,
+  pages?: Record.ReadonlyRecord<string, A>,
 ): Option.Option<A> {
-  return Arr.findFirst(
-    R.values(pages ?? {}),
+  return Array.findFirst(
+    Record.values(pages ?? {}),
     (page) =>
       page.missing === undefined && page.invalid === undefined && page.special === undefined,
   );

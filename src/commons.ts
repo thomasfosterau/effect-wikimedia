@@ -17,12 +17,12 @@
  * @module
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
-import * as Str from "effect/String";
+import * as Record from "effect/Record";
+import * as String from "effect/String";
 import * as Schema from "effect/Schema";
 import {
   lenient,
@@ -83,7 +83,7 @@ export function filePathUrl(filename: string, options?: FilePathOptions): Option
       ) {
         return Option.none();
       }
-      url.searchParams.set("width", String(options.width));
+      url.searchParams.set("width", globalThis.String(options.width));
     }
     return Option.some(url.toString());
   });
@@ -200,7 +200,7 @@ function isMediaUrl(url: URL): boolean {
 /** A URL string re-validated against a fixed allowed-host set, or `None`. */
 function toWikimediaMediaUrl(value?: string): Option.Option<string> {
   const candidate =
-    value !== undefined && Str.isNonEmpty(value) && value.length <= 2000
+    value !== undefined && String.isNonEmpty(value) && value.length <= 2000
       ? parseUrl(value)
       : Option.none();
   return Option.map(Option.filter(candidate, isMediaUrl), (url) => url.toString());
@@ -223,7 +223,7 @@ const NAMED_REFERENCES = HashMap.make(
 function numericReference(reference: string, digits: string, radix: number): string {
   const code = Number.parseInt(digits, radix);
   return code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff)
-    ? String.fromCodePoint(code)
+    ? globalThis.String.fromCodePoint(code)
     : reference;
 }
 
@@ -264,10 +264,10 @@ function toWebUrl(value?: string): Option.Option<string> {
 function toFileLicence(entry: ImageInfoEntry): Option.Option<FileLicence> {
   const metadata = entry.extmetadata ?? {};
   const field = (name: (typeof EXTMETADATA_FIELDS)[number]) =>
-    Option.flatMap(R.get(metadata, name), (item) => htmlText(item.value));
+    Option.flatMap(Record.get(metadata, name), (item) => htmlText(item.value));
   return Option.map(field("LicenseShortName"), (shortName) => ({
     shortName,
-    url: Option.flatMap(R.get(metadata, "LicenseUrl"), (item) => toWebUrl(item.value)),
+    url: Option.flatMap(Record.get(metadata, "LicenseUrl"), (item) => toWebUrl(item.value)),
     usageTerms: field("UsageTerms"),
     artist: field("Artist"),
     credit: field("Credit"),
@@ -283,7 +283,7 @@ function isUsableFilePage(page: FileInfoPage): boolean {
 }
 
 function normaliseFileInfo(response: FileInfoResponse, title: string): Option.Option<FileInfo> {
-  const page = R.values(response.query?.pages ?? {}).find(isUsableFilePage);
+  const page = Record.values(response.query?.pages ?? {}).find(isUsableFilePage);
   if (page === undefined) return Option.none();
   const entry: ImageInfoEntry = page.imageinfo?.[0] ?? {};
   return Option.some({
@@ -333,6 +333,7 @@ export const getFileInfo = Effect.fn("Commons.getFileInfo")(function* (
     FileInfoResponse,
     retry,
   );
+
   return normaliseFileInfo(response, title);
 });
 
@@ -401,11 +402,11 @@ function pageMediaInfoId(page: PageIdPage): Option.Option<readonly [string, Medi
 /** The titles asked for (before normalisation) to the MediaInfo id of each file that exists. */
 function mediaInfoIds(response: PageIdResponse): HashMap.HashMap<string, MediaInfoId> {
   const asked = HashMap.fromIterable(
-    Arr.map(response.query?.normalized ?? [], ({ from, to }) => [to, from] as const),
+    Array.map(response.query?.normalized ?? [], ({ from, to }) => [to, from] as const),
   );
   return HashMap.fromIterable(
-    Arr.map(
-      Arr.getSomes(Arr.map(R.values(response.query?.pages ?? {}), pageMediaInfoId)),
+    Array.map(
+      Array.getSomes(Array.map(Record.values(response.query?.pages ?? {}), pageMediaInfoId)),
       ([title, id]) => [Option.getOrElse(HashMap.get(asked, title), () => title), id] as const,
     ),
   );
@@ -461,8 +462,8 @@ const fetchMediaInfos = (
     ),
     (response) =>
       HashMap.fromIterable(
-        Arr.flatMap(R.values(response.entities ?? {}), (raw) =>
-          Arr.map(Option.toArray(normaliseMediaInfo(raw)), (info) => [info.id, info] as const),
+        Array.flatMap(Record.values(response.entities ?? {}), (raw) =>
+          Array.map(Option.toArray(normaliseMediaInfo(raw)), (info) => [info.id, info] as const),
         ),
       ),
   );
@@ -473,7 +474,7 @@ const fetchMediaInfosOf = (
   ids: readonly MediaInfoId[],
   retry?: RetryOptions,
 ): Effect.Effect<HashMap.HashMap<MediaInfoId, MediaInfo>, WikimediaError> =>
-  Arr.isReadonlyArrayNonEmpty(ids)
+  Array.isReadonlyArrayNonEmpty(ids)
     ? fetchMediaInfos(client, ids, retry)
     : Effect.succeed(HashMap.empty());
 
@@ -502,21 +503,22 @@ export const getStructuredDataMany = Effect.fn("Commons.getStructuredDataMany")(
   );
   const client = yield* WikimediaClient;
   const batches = yield* Effect.forEach(
-    Arr.chunksOf(Arr.dedupe(Arr.map(files, (file) => file.title)), MAX_IDS_PER_REQUEST),
+    Array.chunksOf(Array.dedupe(Array.map(files, (file) => file.title)), MAX_IDS_PER_REQUEST),
     (titles) =>
       Effect.flatMap(lookUpMediaInfoIds(client, titles, retry), (ids) =>
         Effect.map(fetchMediaInfosOf(client, [...HashMap.values(ids)], retry), (infos) =>
-          Arr.flatMap([...ids], ([title, id]) => [
+          Array.flatMap([...ids], ([title, id]) => [
             [title, Option.getOrElse(HashMap.get(infos, id), () => emptyMediaInfo(id))] as const,
           ]),
         ),
       ),
     { concurrency: 1 },
   );
-  const byTitle = HashMap.fromIterable(Arr.flatten(batches));
-  return R.fromEntries(
-    Arr.flatMap(files, ({ filename, title }) =>
-      Arr.map(Option.toArray(HashMap.get(byTitle, title)), (info) => [filename, info] as const),
+
+  const byTitle = HashMap.fromIterable(Array.flatten(batches));
+  return Record.fromEntries(
+    Array.flatMap(files, ({ filename, title }) =>
+      Array.map(Option.toArray(HashMap.get(byTitle, title)), (info) => [filename, info] as const),
     ),
   );
 });
@@ -533,5 +535,6 @@ export const getStructuredData = Effect.fn("Commons.getStructuredData")(function
   retry?: RetryOptions,
 ) {
   const found = yield* getStructuredDataMany([filename], retry);
-  return R.get(found, filename);
+
+  return Record.get(found, filename);
 });

@@ -1,4 +1,4 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -75,8 +75,8 @@ export interface SearchResult {
 
 /** Normalises a `SearchResponse`, bounding the result count and dropping unusably-titled hits. */
 export function normaliseSearch(response: SearchResponse): readonly SearchResult[] {
-  const results = Arr.getSomes(
-    Arr.map(response.query?.search ?? [], (hit) =>
+  const results = Array.getSomes(
+    Array.map(response.query?.search ?? [], (hit) =>
       Option.map(sanitiseText(hit.title), (title): SearchResult => ({
         pageId: toNonNegativeInt(hit.pageid),
         title,
@@ -85,7 +85,7 @@ export function normaliseSearch(response: SearchResponse): readonly SearchResult
       })),
     ),
   );
-  return Arr.take(results, MAX_SEARCH_RESULTS);
+  return Array.take(results, MAX_SEARCH_RESULTS);
 }
 
 /** Options for {@link search}. */
@@ -115,5 +115,6 @@ export const search = Effect.fn("Action.search")(function* (
     SearchResponse,
     retry,
   );
+
   return normaliseSearch(response);
 });

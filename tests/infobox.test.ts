@@ -5,10 +5,10 @@
  * @module tests/infobox
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { layer } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -27,14 +27,17 @@ import { readFixture } from "./helpers/fixtures.ts";
 
 /** The value of `option`, failing the test when it is `None`. */
 const some = <A>(option: Option.Option<A>, what: string): A =>
-  Option.match(option, { onNone: () => expect.unreachable(`no ${what}`), onSome: (a) => a });
+  Option.match(option, {
+    onNone: () => expect.unreachable(`no ${what}`),
+    onSome: (value) => value,
+  });
 
 const field = (box: Infobox, key: string): InfoboxField =>
   some(HashMap.get(box.fields, key), `field ${key}`);
 
 const only = (boxes: readonly Infobox[]): Infobox => {
   expect(boxes).toHaveLength(1);
-  return some(Arr.head(boxes), "infobox");
+  return some(Array.head(boxes), "infobox");
 };
 
 layer(NodeServices.layer)("infoboxes", (it) => {
@@ -51,10 +54,10 @@ layer(NodeServices.layer)("infoboxes", (it) => {
         const place = field(box, "birth_place");
         expect(serializeNodes(place.value)).toBe("[[London]], England");
         expect(place.text).toBe("London, England");
-        expect(filter(place.value, (node) => P.isTagged(node, "Wikilink"))).toHaveLength(1);
+        expect(filter(place.value, (node) => Predicate.isTagged(node, "Wikilink"))).toHaveLength(1);
         const born = field(box, "birth_date");
-        const date = some(Arr.head(born.value), "birth date value");
-        expect(P.isTagged(date, "Template") ? templateName(date) : "not a template").toBe(
+        const date = some(Array.head(born.value), "birth date value");
+        expect(Predicate.isTagged(date, "Template") ? templateName(date) : "not a template").toBe(
           "birth date",
         );
       }),
@@ -64,15 +67,15 @@ layer(NodeServices.layer)("infoboxes", (it) => {
     const doc = parse("{{Infobox|a=  [[X]] y  \n|b=\n  {{t}}\n}}");
     const box = only(infoboxes(doc));
     expect(box.template).toBe(doc.children[0]);
-    const a = field(box, "a");
-    expect(a.param).toBe(box.template.params[0]);
-    expect(a.value[0]).toBe(a.param.value[1]);
-    const tail = some(Arr.get(a.value, 1), "tail");
+    const firstInfoboxField = field(box, "a");
+    expect(firstInfoboxField.param).toBe(box.template.params[0]);
+    expect(firstInfoboxField.value[0]).toBe(firstInfoboxField.param.value[1]);
+    const tail = some(Array.get(firstInfoboxField.value, 1), "tail");
     expect(tail).toMatchObject({ _tag: "Text", text: " y" });
     expect(doc.source.slice(tail.span.start, tail.span.end)).toBe(" y");
-    const b = field(box, "b");
-    expect(b.value).toHaveLength(1);
-    expect(b.value[0]).toBe(b.param.value[1]);
+    const secondInfoboxField = field(box, "b");
+    expect(secondInfoboxField.value).toHaveLength(1);
+    expect(secondInfoboxField.value[0]).toBe(secondInfoboxField.param.value[1]);
   });
 
   it("gives an empty value and text for a blank field, and no type for a bare Infobox", () => {

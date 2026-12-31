@@ -37,7 +37,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as FileSystem from "effect/FileSystem";
 import type { PlatformError } from "effect/PlatformError";
 import * as Schema from "effect/Schema";
@@ -63,7 +63,7 @@ const DUMP = '[\n{"type":"item","id":"Q1"},\n{"type":"item","id":"Q2"}\n]\n';
 const platform = Layer.provideMerge(TempDir.layer("dumps-sources-"), NodeServices.layer);
 
 const decodeUtf8 = (bytes: ReadonlyArray<Uint8Array>): string =>
-  Buffer.concat(bytes.map((b) => Buffer.from(b))).toString("utf8");
+  Buffer.concat(bytes.map((byte) => Buffer.from(byte))).toString("utf8");
 
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -114,6 +114,7 @@ const exitOrHung = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<Exit.Exit<
   Effect.gen(function* () {
     const fiber = yield* Effect.forkDetach(effect);
     const settled = yield* Effect.timeoutOption(Fiber.await(fiber), "5 seconds");
+
     return Option.getOrElse(settled, () => "hung" as const);
   });
 
@@ -121,6 +122,7 @@ const exitOrHung = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<Exit.Exit<
 const orHung = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A | "hung", E> =>
   Effect.gen(function* () {
     const outcome = yield* exitOrHung(effect);
+
     return outcome === "hung" ? outcome : yield* outcome;
   });
 
@@ -362,7 +364,7 @@ layer(NodeServices.layer, { excludeTestServices: true })(
         const compressed = Buffer.concat(Array.from({ length: copies }, () => member));
         const chunks = Array.from(
           { length: Math.ceil(compressed.length / 4096) },
-          (_, i) => new Uint8Array(compressed.subarray(i * 4096, (i + 1) * 4096)),
+          (_, index) => new Uint8Array(compressed.subarray(index * 4096, (index + 1) * 4096)),
         );
         const stage = unbzip2();
         const write = stage.write.bind(stage);
@@ -371,7 +373,8 @@ layer(NodeServices.layer, { excludeTestServices: true })(
         // unbzip2-stream's `through` stream carries a `paused` flag its type
         // declarations omit, so it is read through a guard.
         const through: unknown = stage;
-        const paused = (): boolean => P.hasProperty(through, "paused") && through.paused === true;
+        const paused = (): boolean =>
+          Predicate.hasProperty(through, "paused") && through.paused === true;
         vi.spyOn(stage, "write").mockImplementation((chunk: Uint8Array) => {
           if (paused()) writesWhilePaused++;
           const accepted = write(chunk);
@@ -522,6 +525,7 @@ const failsPromptly = <A, E>(stream: Stream.Stream<A, E>): Effect.Effect<Dumps.S
     const outcome = yield* exitOrHung(Stream.runDrain(stream));
     if (outcome === "hung") return expect.unreachable("the stream hung instead of failing");
     const error = yield* Effect.flip(outcome);
+
     assertInstanceOf(error, Dumps.SourceError);
     return error;
   });
@@ -1109,6 +1113,7 @@ layer(platform, { excludeTestServices: true })("interruption teardown", (it) => 
 const alphabetFile = Effect.fn("alphabetFile")(function* () {
   const file = yield* tempPath("alphabet.txt");
   yield* writeTestFile(file, "abcdefghijklmnopqrstuvwxyz");
+
   return file;
 });
 
@@ -1410,6 +1415,7 @@ layer(FetchHttpClient.layer)("fromHttpRange", (it) => {
       yield* client.getText({ host: "en.wikipedia.org", path: "/w/api.php", params: {} });
       yield* Stream.runCollect(Dumps.fromHttpRange("https://dumps.example.org/x.gz"));
     }).pipe(Effect.provideService(FetchHttpClient.Fetch, fetch));
+
     return userAgents;
   });
 

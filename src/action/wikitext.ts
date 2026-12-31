@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import {
   lenientField,
@@ -112,8 +112,8 @@ export function normaliseWikitext(
   response: WikitextResponse,
   title: string,
 ): Option.Option<WikitextResult> {
-  const pages = R.values(response.query?.pages ?? {});
-  const page = pages.find((p) => p.missing === undefined && p.revisions !== undefined);
+  const pages = Record.values(response.query?.pages ?? {});
+  const page = pages.find((part) => part.missing === undefined && part.revisions !== undefined);
   if (page === undefined) return Option.none();
   const revision = page.revisions?.[0];
   const wikitext = revision?.slots?.main?.["*"];
@@ -148,5 +148,6 @@ export const getWikitext = Effect.fn("Action.getWikitext")(function* (
     WikitextResponse,
     retry,
   );
+
   return normaliseWikitext(response, validTitle);
 });

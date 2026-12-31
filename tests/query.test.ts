@@ -11,11 +11,11 @@ import * as Struct from "effect/Struct";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as HashMap from "effect/HashMap";
 import * as HashSet from "effect/HashSet";
 import * as Order from "effect/Order";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { layer } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -79,22 +79,24 @@ layer(NodeServices.layer)("template extraction against a real infobox", (it) => 
   );
 
   it("reads positional parameters by 1-based index", () => {
-    const t = parse("{{convert|10|km|mi}}");
-    const conv = nth(findTemplates(t, "convert"), 0);
+    const document = parse("{{convert|10|km|mi}}");
+    const conv = nth(findTemplates(document, "convert"), 0);
     expect(getParam(conv, 1)).toEqual(Option.some("10"));
     expect(getParam(conv, 2)).toEqual(Option.some("km"));
     expect(getParam(conv, 3)).toEqual(Option.some("mi"));
   });
 
   it("lets an explicit numbered param override the positional slot", () => {
-    const t = parse("{{t|first|1=override}}");
-    expect(getParam(nth(findTemplates(t, "t"), 0), 1)).toEqual(Option.some("override"));
+    const document = parse("{{t|first|1=override}}");
+    expect(getParam(nth(findTemplates(document, "t"), 0), 1)).toEqual(Option.some("override"));
   });
 
   it("returns the effective parameters as a HashMap, later duplicates winning", () => {
     const params = templateParams(nth(findTemplates(parse("{{t| a |x=1|b|x= 2 }}"), "t"), 0));
     expect(HashMap.isHashMap(params)).toBe(true);
-    expect(Arr.sort(HashMap.toEntries(params), Order.Tuple([Order.String, Order.String]))).toEqual([
+    expect(
+      Array.sort(HashMap.toEntries(params), Order.Tuple([Order.String, Order.String])),
+    ).toEqual([
       ["1", "a"],
       ["2", "b"],
       ["x", "2"],
@@ -119,13 +121,13 @@ describe("normaliseTemplateName", () => {
 });
 
 /** A node as `Tag@start`, for comparing traversal orders. */
-const tagAtStart = (n: Node) => `${Struct.get(n, "_tag")}@${n.span.start}`;
+const tagAtStart = (node: Node) => `${Struct.get(node, "_tag")}@${node.span.start}`;
 
 layer(NodeServices.layer)("filter / walk", (it) => {
   it.effect("collects every wikilink at any depth", () =>
     Effect.gen(function* () {
       const doc = parse(yield* ada);
-      const links = filter(doc, P.isTagged("Wikilink"));
+      const links = filter(doc, Predicate.isTagged("Wikilink"));
       expect(links.length).toBeGreaterThan(3);
     }),
   );
@@ -133,9 +135,9 @@ layer(NodeServices.layer)("filter / walk", (it) => {
   it("visits nested nodes in pre-order and can skip subtrees", () => {
     const doc = parse("a{{t|[[L]]}}b");
     const seen: string[] = [];
-    walk(doc, (n) => {
-      seen.push(Struct.get(n, "_tag"));
-      return !P.isTagged(n, "Template"); // don't descend into a template
+    walk(doc, (node) => {
+      seen.push(Struct.get(node, "_tag"));
+      return !Predicate.isTagged(node, "Template"); // don't descend into a template
     });
     expect(seen).toContain("Template");
     expect(seen).not.toContain("Wikilink");
@@ -144,8 +146,8 @@ layer(NodeServices.layer)("filter / walk", (it) => {
   it("visits siblings in source order, each node's children before its next sibling", () => {
     const doc = parse("{{A|{{B}}}} {{C|[[D]]}}");
     const seen: string[] = [];
-    walk(doc, (n) => {
-      seen.push(`${Struct.get(n, "_tag")}@${n.span.start}`);
+    walk(doc, (node) => {
+      seen.push(`${Struct.get(node, "_tag")}@${node.span.start}`);
     });
     // Each template's `name` fragment holds a Text node, visited before its params.
     expect(seen).toEqual([
@@ -164,8 +166,8 @@ layer(NodeServices.layer)("filter / walk", (it) => {
   it("agrees with filter on order, so findTemplates returns document order", () => {
     const doc = parse("{{A}} {{B|{{C}}}} {{D}}");
     const walked: string[] = [];
-    walk(doc, (n) => {
-      walked.push(tagAtStart(n));
+    walk(doc, (node) => {
+      walked.push(tagAtStart(node));
     });
     expect(walked).toEqual(filter(doc, () => true).map(tagAtStart));
     expect(findTemplates(doc).map(templateName)).toEqual(["A", "B", "C", "D"]);
@@ -226,10 +228,11 @@ const showRenderer: TemplateRenderer = (_, { param }) =>
   `[${Option.getOrElse(param(1), () => "-")}|${Option.getOrElse(param("k"), () => "-")}]`;
 
 /** A fallback renderer that shows an unregistered template as `<name>`. */
-const angleBracketFallback: TemplateRenderer = (t) => `<${templateName(t)}>`;
+const angleBracketFallback: TemplateRenderer = (template) => `<${templateName(template)}>`;
 
 /** A renderer that strips its first parameter with the same options. */
-const firstParamRenderer: TemplateRenderer = (t, { strip }) => strip(t.params[0]?.value ?? []);
+const firstParamRenderer: TemplateRenderer = (template, { strip }) =>
+  strip(template.params[0]?.value ?? []);
 
 /** Strips `src` to plain text with only the `show` renderer registered. */
 const stripWithShow = (src: string) =>
@@ -389,7 +392,7 @@ describe("strip to plain text: file, category and interlanguage links", () => {
 /** Strips `src`, first checking the parser read all of it as entities. */
 const stripEntities = (src: string): string => {
   const doc = parse(src);
-  expect(doc.children.map((n) => Struct.get(n, "_tag"))).toEqual(
+  expect(doc.children.map((child) => Struct.get(child, "_tag"))).toEqual(
     doc.children.map(() => "HtmlEntity"),
   );
   return stripToText(doc);
@@ -499,12 +502,12 @@ describe("strip to plain text: entities", () => {
         // fails even though the round-trip test below reads its expectations from
         // the table itself. The same digest comes from `character-entities` 2.0.2
         // and from remex-html's `;`-terminated entries.
-        const entries = Arr.sort(
+        const entries = Array.sort(
           NAMED_ENTITIES,
           Order.mapInput(Order.String, ([name]: readonly [string, string]) => name),
         );
-        const digest = yield* Digest.Digest.use((d) =>
-          d.digestHex(Digest.sha256, new TextEncoder().encode(encodeJson(entries))),
+        const digest = yield* Digest.Digest.use((data) =>
+          data.digestHex(Digest.sha256, new TextEncoder().encode(encodeJson(entries))),
         );
         expect(digest).toBe("083dc02ec806d6d630ad69cdcd3ebf4b3f04509f8ad00ad8772f8905d285beb4");
       }),
@@ -514,7 +517,7 @@ describe("strip to plain text: entities", () => {
   it("decodes every name in the HTML5 table", () => {
     // HTML5's 2,231 names less its 106 legacy forms without the `;`.
     expect(HashMap.size(NAMED_ENTITIES)).toBe(2125);
-    Arr.forEach(Arr.fromIterable(NAMED_ENTITIES), ([name, text]) => {
+    Array.forEach(Array.fromIterable(NAMED_ENTITIES), ([name, text]) => {
       expect(name).toMatch(/^[A-Za-z0-9]+$/);
       expect(text).toMatch(/^.{1,2}$/su); // one or two code points
       expect(stripEntities(`&${name};`)).toBe(text);
@@ -546,7 +549,7 @@ describe("strip to plain text: entities", () => {
     "leaves %s, without the semicolon, as literal text",
     (src) => {
       const doc = parse(src);
-      expect(doc.children.some(P.isTagged("HtmlEntity"))).toBe(false);
+      expect(doc.children.some(Predicate.isTagged("HtmlEntity"))).toBe(false);
       expect(stripToText(doc)).toBe(src);
     },
   );
@@ -573,15 +576,15 @@ describe("strip to plain text: entities", () => {
 describe("tables and autolinks reachable via walk/filter", () => {
   it("finds an AutoLink node at any depth", () => {
     const doc = parse("'''bold''' http://example.org more");
-    expect(filter(doc, P.isTagged("AutoLink"))).toHaveLength(1);
+    expect(filter(doc, Predicate.isTagged("AutoLink"))).toHaveLength(1);
   });
 
   it("descends into table captions and cell content", () => {
     const doc = parse(
       "{|\n|+ has a [[Caption Link]]\n| has [[Cell Link]] and http://example.org\n|}",
     );
-    const links = filter(doc, P.isTagged("Wikilink"));
+    const links = filter(doc, Predicate.isTagged("Wikilink"));
     expect(links).toHaveLength(2);
-    expect(filter(doc, P.isTagged("AutoLink"))).toHaveLength(1);
+    expect(filter(doc, Predicate.isTagged("AutoLink"))).toHaveLength(1);
   });
 });

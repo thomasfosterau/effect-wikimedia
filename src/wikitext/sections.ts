@@ -9,9 +9,9 @@
  * @module wikitext/sections
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import type { Document, Heading, Node, Span, Table } from "./ast.ts";
 import { filter, type StripToTextOptions, stripToText } from "./query.ts";
 
@@ -127,13 +127,13 @@ const titleOf = (heading: Heading, options?: StripToTextOptions): string =>
     heading.rightEquals.slice(heading.level)
   ).trim();
 
-const isHeading = (node: Node): node is Heading => P.isTagged(node, "Heading");
+const isHeading = (node: Node): node is Heading => Predicate.isTagged(node, "Heading");
 
 /** The openings a top-level node contributes: itself, or a table's headings. */
 function openingsOf(node: Node, at: number): Opening[] {
   if (isHeading(node)) return [{ at, heading: Option.some(node), table: Option.none() }];
-  if (!P.isTagged(node, "Table")) return [];
-  return Arr.map(Arr.filter(filter([node], isHeading), isHeading), (heading) => ({
+  if (!Predicate.isTagged(node, "Table")) return [];
+  return Array.map(Array.filter(filter([node], isHeading), isHeading), (heading) => ({
     at: -1,
     heading: Option.some(heading),
     table: Option.some(node),
@@ -149,23 +149,23 @@ function openingsOf(node: Node, at: number): Opening[] {
  * The lead (index 0) never enters the stack, so it is nobody's parent.
  */
 function nest(openings: readonly Opening[]): Nesting {
-  const parents = Arr.makeBy(openings.length, (): Option.Option<number> => Option.none());
-  const closers = Arr.makeBy(openings.length, (): Option.Option<number> => Option.none());
-  const children = Arr.makeBy(openings.length, (): number[] => []);
+  const parents = Array.makeBy(openings.length, (): Option.Option<number> => Option.none());
+  const closers = Array.makeBy(openings.length, (): Option.Option<number> => Option.none());
+  const children = Array.makeBy(openings.length, (): number[] => []);
   const open: number[] = [];
-  Arr.forEach(openings, (opening, index) => {
+  Array.forEach(openings, (opening, index) => {
     if (index === 0) return;
     const level = levelOf(opening);
     const kept = Option.getOrElse(
-      Arr.findLastIndex(open, (at) => levelOf(Arr.getUnsafe(openings, at)) < level),
+      Array.findLastIndex(open, (at) => levelOf(Array.getUnsafe(openings, at)) < level),
       () => -1,
     );
-    Arr.forEach(open.splice(kept + 1), (closed) => {
+    Array.forEach(open.splice(kept + 1), (closed) => {
       closers[closed] = Option.some(index);
     });
-    const parent = Arr.last(open);
+    const parent = Array.last(open);
     parents[index] = parent;
-    if (Option.isSome(parent)) Arr.getUnsafe(children, parent.value).push(index);
+    if (Option.isSome(parent)) Array.getUnsafe(children, parent.value).push(index);
     open.push(index);
   });
   return { parents, children, closers };
@@ -178,8 +178,8 @@ function nest(openings: readonly Opening[]): Nesting {
  */
 function nodeEnds(openings: readonly Opening[], length: number): readonly number[] {
   let next = length;
-  return Arr.reverse(
-    Arr.map(Arr.reverse(openings), (opening) => {
+  return Array.reverse(
+    Array.map(Array.reverse(openings), (opening) => {
       const end = next;
       if (Option.isNone(opening.table) && opening.at >= 0) next = opening.at;
       return end;
@@ -210,7 +210,7 @@ export function sections(doc: Document, options?: StripToTextOptions): readonly 
   const nodes = doc.children;
   const openings: readonly Opening[] = [
     { at: -1, heading: Option.none(), table: Option.none() },
-    ...Arr.flatMap(nodes, openingsOf),
+    ...Array.flatMap(nodes, openingsOf),
   ];
   const { parents, children, closers } = nest(openings);
   const ends = nodeEnds(openings, nodes.length);
@@ -219,7 +219,7 @@ export function sections(doc: Document, options?: StripToTextOptions): readonly 
   const fullEnd = (closer: Option.Option<number>): number =>
     Option.match(closer, {
       onNone: () => doc.span.end,
-      onSome: (at) => startOf(Arr.getUnsafe(openings, at)),
+      onSome: (at) => startOf(Array.getUnsafe(openings, at)),
     });
   // A top-level section's own range runs to the next top-level heading; an
   // in-table section's is its heading's.
@@ -229,7 +229,7 @@ export function sections(doc: Document, options?: StripToTextOptions): readonly 
       {
         onSome: (heading) => heading.span.end,
         onNone: () =>
-          Option.match(Arr.get(nodes, Arr.getUnsafe(ends, index)), {
+          Option.match(Array.get(nodes, Array.getUnsafe(ends, index)), {
             onNone: () => doc.span.end,
             onSome: (node) => node.span.start,
           }),
@@ -237,7 +237,7 @@ export function sections(doc: Document, options?: StripToTextOptions): readonly 
     );
   // The lead's edit range runs to the first heading of any level.
   const leadCloser = openings.length > 1 ? Option.some(1) : Option.none<number>();
-  return Arr.map(openings, (opening, index): Section => {
+  return Array.map(openings, (opening, index): Section => {
     const { heading, table } = opening;
     const start = startOf(opening);
     return {
@@ -245,12 +245,12 @@ export function sections(doc: Document, options?: StripToTextOptions): readonly 
       heading,
       level: levelOf(opening),
       title: Option.map(heading, (h) => titleOf(h, options)),
-      parent: Arr.getUnsafe(parents, index),
-      children: Arr.getUnsafe(children, index),
+      parent: Array.getUnsafe(parents, index),
+      children: Array.getUnsafe(children, index),
       table,
-      nodes: Option.isSome(table) ? [] : nodes.slice(opening.at + 1, Arr.getUnsafe(ends, index)),
+      nodes: Option.isSome(table) ? [] : nodes.slice(opening.at + 1, Array.getUnsafe(ends, index)),
       span: { start, end: ownEnd(opening, index) },
-      fullSpan: { start, end: fullEnd(index === 0 ? leadCloser : Arr.getUnsafe(closers, index)) },
+      fullSpan: { start, end: fullEnd(index === 0 ? leadCloser : Array.getUnsafe(closers, index)) },
     };
   });
 }

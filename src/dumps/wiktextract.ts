@@ -15,13 +15,13 @@
  * @module dumps/wiktextract
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import type { DumpLineError } from "./entities.ts";
 
 // ── Bounds ───────────────────────────────────────────────────────────────
@@ -211,15 +211,15 @@ export type WiktextractRecord = WiktextractHit | DumpLineError;
 // ── Readers over parsed JSON ─────────────────────────────────────────────
 
 const isJsonObject = (value?: Schema.Json): value is Schema.JsonObject =>
-  P.isObject(value) && !Array.isArray(value);
+  Predicate.isObject(value) && !globalThis.Array.isArray(value);
 
 const fieldsOf = (value?: Schema.Json): Schema.JsonObject => (isJsonObject(value) ? value : {});
 
 /** A trimmed, bounded, non-empty string, or `None`. */
 function textOf(value?: Schema.Json, max = MAX_SHORT_LENGTH): Option.Option<string> {
-  if (!P.isString(value)) return Option.none();
+  if (!Predicate.isString(value)) return Option.none();
   const trimmed = value.trim();
-  return Str.isEmpty(trimmed) ? Option.none() : Option.some(trimmed.slice(0, max));
+  return String.isEmpty(trimmed) ? Option.none() : Option.some(trimmed.slice(0, max));
 }
 
 /** An `https:` URL, or `None`. */
@@ -227,25 +227,29 @@ const httpsUrlOf = (value?: Schema.Json): Option.Option<string> =>
   Option.filter(textOf(value, 2000), (url) => url.startsWith("https://"));
 
 /**
- * The first {@link MAX_WIKTEXTRACT_LIST_ENTRIES} elements of a list that `f`
- * keeps; none when `value` is not a list. `f` is not called once that many
+ * The first {@link MAX_WIKTEXTRACT_LIST_ENTRIES} elements of a list that `transform`
+ * keeps; none when `value` is not a list. `transform` is not called once that many
  * are kept.
  */
-function listOf<A>(f: (item: Schema.Json) => Option.Option<A>, value?: Schema.Json): A[] {
-  return Arr.reduce(Array.isArray(value) ? value : [], Arr.empty<A>(), (kept, item) => {
-    if (kept.length < MAX_WIKTEXTRACT_LIST_ENTRIES) {
-      const usable = f(item);
-      if (Option.isSome(usable)) kept.push(usable.value);
-    }
-    return kept;
-  });
+function listOf<A>(transform: (item: Schema.Json) => Option.Option<A>, value?: Schema.Json): A[] {
+  return Array.reduce(
+    globalThis.Array.isArray(value) ? value : [],
+    Array.empty<A>(),
+    (kept, item) => {
+      if (kept.length < MAX_WIKTEXTRACT_LIST_ENTRIES) {
+        const usable = transform(item);
+        if (Option.isSome(usable)) kept.push(usable.value);
+      }
+      return kept;
+    },
+  );
 }
 
-/** The first {@link MAX_WIKTEXTRACT_LIST_ENTRIES} objects of a list that `f` keeps. */
+/** The first {@link MAX_WIKTEXTRACT_LIST_ENTRIES} objects of a list that `transform` keeps. */
 const objectsOf = <A>(
-  f: (fields: Schema.JsonObject) => Option.Option<A>,
+  transform: (fields: Schema.JsonObject) => Option.Option<A>,
   value?: Schema.Json,
-): A[] => listOf((item) => (isJsonObject(item) ? f(item) : Option.none()), value);
+): A[] => listOf((item) => (isJsonObject(item) ? transform(item) : Option.none()), value);
 
 const stringsOf = (value?: Schema.Json, max = MAX_SHORT_LENGTH): string[] =>
   listOf((item) => textOf(item, max), value);
@@ -253,10 +257,10 @@ const stringsOf = (value?: Schema.Json, max = MAX_SHORT_LENGTH): string[] =>
 function templateOf(fields: Schema.JsonObject): Option.Option<EtymologyTemplate> {
   return Option.map(textOf(fields["name"]), (name) => ({
     name,
-    args: R.fromEntries(
-      Arr.getSomes(
-        Arr.map(
-          Arr.filter(R.toEntries(fieldsOf(fields["args"])), ([key]) => key !== "__proto__"),
+    args: Record.fromEntries(
+      Array.getSomes(
+        Array.map(
+          Array.filter(Record.toEntries(fieldsOf(fields["args"])), ([key]) => key !== "__proto__"),
           ([key, value]) => Option.map(textOf(value), (text) => [key, text] as const),
         ),
       ),
@@ -267,10 +271,10 @@ function templateOf(fields: Schema.JsonObject): Option.Option<EtymologyTemplate>
 
 function offsetsOf(length: number, value?: Schema.Json) {
   return listOf((pair) => {
-    if (!Array.isArray(pair) || pair.length !== 2) return Option.none();
+    if (!globalThis.Array.isArray(pair) || pair.length !== 2) return Option.none();
     const [start, end] = pair;
-    return P.isNumber(start) &&
-      P.isNumber(end) &&
+    return Predicate.isNumber(start) &&
+      Predicate.isNumber(end) &&
       Number.isInteger(start) &&
       Number.isInteger(end) &&
       start >= 0 &&
@@ -284,7 +288,7 @@ function offsetsOf(length: number, value?: Schema.Json) {
 function exampleOf(fields: Schema.JsonObject): Option.Option<WiktextractExample> {
   // Offsets index the text as given, so it is bounded but never trimmed.
   const raw = fields["text"];
-  if (!P.isString(raw) || Str.isEmpty(raw.trim())) return Option.none();
+  if (!Predicate.isString(raw) || String.isEmpty(raw.trim())) return Option.none();
   const text = raw.slice(0, MAX_TEXT_LENGTH);
   return Option.some({
     text,
@@ -358,7 +362,9 @@ export function decodeWiktextractEntry(raw: Schema.Json): Option.Option<Wiktextr
       langCode: textOf(raw["lang_code"]),
       pos: textOf(raw["pos"]),
       etymologyNumber:
-        P.isNumber(etymologyNumber) && Number.isInteger(etymologyNumber) && etymologyNumber > 0
+        Predicate.isNumber(etymologyNumber) &&
+        Number.isInteger(etymologyNumber) &&
+        etymologyNumber > 0
           ? Option.some(etymologyNumber)
           : Option.none(),
       etymologyText: textOf(raw["etymology_text"], MAX_TEXT_LENGTH),
@@ -396,7 +402,7 @@ export function decodeWiktextractLine(
   lineNumber: number,
 ): Option.Option<WiktextractRecord> {
   const body = line.trim();
-  if (Str.isEmpty(body)) return Option.none();
+  if (String.isEmpty(body)) return Option.none();
   const parsed = parseJson(body);
   if (Option.isNone(parsed)) {
     return Option.some({
@@ -444,6 +450,6 @@ export const onlyWiktextractEntries = <E, R>(
   records: Stream.Stream<WiktextractRecord, E, R>,
 ): Stream.Stream<WiktextractEntry, E, R> =>
   records.pipe(
-    Stream.filter((record): record is WiktextractHit => P.isTagged(record, "wiktextract")),
+    Stream.filter((record): record is WiktextractHit => Predicate.isTagged(record, "wiktextract")),
     Stream.map((hit) => hit.entry),
   );

@@ -12,10 +12,10 @@ import * as Struct from "effect/Struct";
 import { it, layer } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Stream from "effect/Stream";
 import { Dumps } from "../../src/index.ts";
 import { expectTagged } from "../helpers/narrow.ts";
@@ -143,7 +143,7 @@ describe("decodeXmlEntities", () => {
     `&#x${"F".repeat(300)};`,
     `&#${"9".repeat(400)};`,
   ];
-  Arr.forEach(invalid, (input) => {
+  Array.forEach(invalid, (input) => {
     const shown = input.length > 24 ? `${input.slice(0, 20)}…` : input;
     it(`keeps ${shown} as written, a code point XML forbids`, () => {
       expect(Dumps.decodeXmlEntities(`a${input}b`)).toBe(`a${input}b`);
@@ -224,7 +224,7 @@ const perByte = (text: string): Stream.Stream<Uint8Array> => {
   const encoded = new TextEncoder().encode(text);
   // One UTF-8 *byte* per chunk — the worst case for tag / entity straddling
   // and for multibyte code points split mid-sequence.
-  return Stream.fromIterable([...encoded].map((b) => Uint8Array.of(b)));
+  return Stream.fromIterable([...encoded].map((bound) => Uint8Array.of(bound)));
 };
 
 /** A one-page dump whose revision text is `text`. */
@@ -250,8 +250,8 @@ layer(NodeServices.layer)("pageRecords pipeline", (it) => {
       const records = yield* collect(Dumps.pageRecords(bytesOf(yield* fixtureXml)));
       expect(records.length).toBe(3);
 
-      const hits = records.filter(P.isTagged("revision"));
-      const errors = records.filter(P.isTagged("error"));
+      const hits = records.filter(Predicate.isTagged("revision"));
+      const errors = records.filter(Predicate.isTagged("error"));
       expect(hits.length).toBe(2);
       expect(errors.length).toBe(1);
 
@@ -347,7 +347,7 @@ layer(NodeServices.layer)("pageRecords pipeline", (it) => {
           "<revision><id>8</id><text>x</text>" +
           "<revision><id>9</id><timestamp>t</timestamp><text>y</text></revision></page></mediawiki>";
         const records = yield* collect(Dumps.pageRecords(bytesOf(xml)));
-        expect(records.map((r) => Struct.get(r, "_tag"))).toEqual(["error", "revision"]);
+        expect(records.map((record) => Struct.get(record, "_tag"))).toEqual(["error", "revision"]);
         const good = expectTagged(records[1], "revision");
         expect(good.revision.id).toBe(9);
       }),
@@ -375,12 +375,12 @@ layer(NodeServices.layer)("pageRecords pipeline", (it) => {
       const atCap = yield* collect(
         Dumps.pageRecords(bytesOf(revisionWith("€".repeat(16_777_216)))),
       );
-      expect(atCap.map((r) => Struct.get(r, "_tag"))).toEqual(["revision"]);
+      expect(atCap.map((result) => Struct.get(result, "_tag"))).toEqual(["revision"]);
       // 3,355,444 `&amp;` decode to that many characters but are 16,777,220 escaped code units.
       const escaped = yield* collect(
         Dumps.pageRecords(bytesOf(revisionWith("&amp;".repeat(3_355_444)))),
       );
-      expect(escaped.map((r) => Struct.get(r, "_tag"))).toEqual(["error"]);
+      expect(escaped.map((result) => Struct.get(result, "_tag"))).toEqual(["error"]);
     }),
   );
 
@@ -388,7 +388,7 @@ layer(NodeServices.layer)("pageRecords pipeline", (it) => {
     it.effect("reads model, format and text from the main slot (the issue's repro)", () =>
       Effect.gen(function* () {
         const records = yield* collect(Dumps.pageRecords(bytesOf(multiSlot("{}"))));
-        expect(records.map((r) => Struct.get(r, "_tag"))).toEqual(["revision"]);
+        expect(records.map((record) => Struct.get(record, "_tag"))).toEqual(["revision"]);
         const hit = expectTagged(records[0], "revision");
         expect(hit.revision).toMatchObject({
           id: 5,
@@ -405,7 +405,7 @@ layer(NodeServices.layer)("pageRecords pipeline", (it) => {
         const records = yield* collect(
           Dumps.pageRecords(bytesOf(multiSlot("z".repeat(17 * 1024 * 1024)))),
         );
-        expect(records.map((r) => Struct.get(r, "_tag"))).toEqual(["revision"]);
+        expect(records.map((record) => Struct.get(record, "_tag"))).toEqual(["revision"]);
       }),
     );
   });
@@ -425,7 +425,7 @@ layer(NodeServices.layer)("pageRecords pipeline", (it) => {
     it.effect("reads <redirect title> onto PageRef.redirect, decoded and trimmed", () =>
       Effect.gen(function* () {
         const records = yield* collect(Dumps.pageRecords(bytesOf(dump)));
-        expect(records.map((r) => Option.getOrNull(r.page.redirect))).toEqual([
+        expect(records.map((record) => Option.getOrNull(record.page.redirect))).toEqual([
           'Ada & "Lovelace"',
           null,
           "Single quoted",
@@ -445,7 +445,10 @@ layer(NodeServices.layer)("pageRecords pipeline", (it) => {
             bytesOf("<mediawiki>" + pageXml(1, '<redirect title="X"/>') + pageXml(2, "")),
           ),
         );
-        expect(records.map((r) => Option.getOrNull(r.page.redirect))).toEqual(["X", null]);
+        expect(records.map((record) => Option.getOrNull(record.page.redirect))).toEqual([
+          "X",
+          null,
+        ]);
       }),
     );
 
@@ -470,11 +473,11 @@ layer(NodeServices.layer)("pageRecords pipeline", (it) => {
     it.effect("skipRedirects drops redirect pages' records, errors included", () =>
       Effect.gen(function* () {
         const records = yield* collect(Dumps.pageRecords(bytesOf(dump)).pipe(Dumps.skipRedirects));
-        expect(records.map((r) => Option.getOrNull(r.page.id))).toEqual([2, 4, 5, 7]);
+        expect(records.map((record) => Option.getOrNull(record.page.id))).toEqual([2, 4, 5, 7]);
         const hits = yield* collect(
           Dumps.pageRecords(bytesOf(dump)).pipe(Dumps.onlyRevisions, Dumps.skipRedirects),
         );
-        expect(hits.map((r) => r.revision.id)).toEqual([20, 40, 50, 70]);
+        expect(hits.map((hit) => hit.revision.id)).toEqual([20, 40, 50, 70]);
       }),
     );
     it.effect("skipRedirects keeps an error record on a page that isn't a redirect", () =>

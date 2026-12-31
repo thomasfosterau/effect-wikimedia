@@ -17,7 +17,7 @@
 
 import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Rpc, RpcClient, type RpcClientError, RpcGroup } from "effect/rpc";
@@ -76,7 +76,7 @@ export const multistreamWorkerHandlers = <E, R>(
             new MultistreamRangeFailed({
               range,
               description:
-                P.hasProperty(error, "message") && P.isString(error.message)
+                Predicate.hasProperty(error, "message") && Predicate.isString(error.message)
                   ? error.message
                   : String(error),
             }),

@@ -8,7 +8,7 @@
 import { it } from "@effect/vitest";
 import { assertInstanceOf } from "@effect/vitest/utils";
 import { describe, expect } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -65,7 +65,8 @@ const wiki = (writes: ReadonlyArray<Answer>, tokens: ReadonlyArray<string> = [TO
   return { seen, provide: provideLayer(layer) };
 };
 
-const writesOf = (seen: ReadonlyArray<Seen>) => Arr.filter(seen, (s) => s.method === "POST");
+const writesOf = (seen: ReadonlyArray<Seen>) =>
+  Array.filter(seen, (state) => state.method === "POST");
 
 const formOf = (seen: Seen) =>
   Effect.map(
@@ -161,7 +162,7 @@ describe("Edit.page", () => {
       const writes = writesOf(seen);
       expect(writes).toHaveLength(2);
       const forms = yield* Effect.forEach(writes, formOf, { concurrency: 1 });
-      expect(Arr.map(forms, (form) => form.get("token"))).toEqual(["stale", "fresh"]);
+      expect(Array.map(forms, (form) => form.get("token"))).toEqual(["stale", "fresh"]);
     }),
   );
 
@@ -272,9 +273,9 @@ const entityValue = (id: string): Wikidata.DataValue => ({
   entityType: Option.none(),
 });
 
-const valueSnak = (p: string, value: Wikidata.DataValue): Wikidata.Snak => ({
+const valueSnak = (path: string, value: Wikidata.DataValue): Wikidata.Snak => ({
   _tag: "value",
-  property: property(p),
+  property: property(path),
   datatype: Option.none(),
   value,
 });
@@ -419,7 +420,7 @@ describe("Edit.encodeEntityChange", () => {
             },
           },
         ],
-        addStatements: Arr.map(values, (value) => ({ mainsnak: valueSnak("P1", value) })),
+        addStatements: Array.map(values, (value) => ({ mainsnak: valueSnak("P1", value) })),
         removeStatements: ["Q42$def"],
       });
       expect(data).toMatchObject({
@@ -477,7 +478,7 @@ describe("Edit.encodeEntityChange", () => {
           ),
         { concurrency: 1 },
       );
-      expect(Arr.map(errors, (error) => error.kind)).toEqual([
+      expect(Array.map(errors, (error) => error.kind)).toEqual([
         "statementValue",
         "statementValue",
         "statementValue",
@@ -490,7 +491,7 @@ describe("Edit.encodeEntityChange", () => {
     Effect.gen(function* () {
       const ids = ["L7-F4", "L7-S1", "L7", "P31"];
       const data = yield* encode({
-        addStatements: Arr.map(ids, (id) => ({
+        addStatements: Array.map(ids, (id) => ({
           mainsnak: valueSnak("P1", {
             _tag: "wikibase-entityid",
             id: expectDefined(Option.getOrUndefined(Wikidata.parseEntityValueId(id)), id),
@@ -499,7 +500,7 @@ describe("Edit.encodeEntityChange", () => {
         })),
       });
       expect(data).toMatchObject({
-        claims: Arr.map(["form", "sense", "lexeme", "property"], (type) => ({
+        claims: Array.map(["form", "sense", "lexeme", "property"], (type) => ({
           mainsnak: { datavalue: { value: { "entity-type": type } } },
         })),
       });

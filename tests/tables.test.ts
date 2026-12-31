@@ -6,11 +6,11 @@
  * @module tests/tables
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import { describe, expect, it } from "vite-plus/test";
 import {
   type GridCell,
@@ -25,20 +25,28 @@ import {
 
 /** The value of `option`, failing the test when it is `None`. */
 const some = <A>(option: Option.Option<A>, what: string): A =>
-  Option.match(option, { onNone: () => expect.unreachable(`no ${what}`), onSome: (a) => a });
+  Option.match(option, {
+    onNone: () => expect.unreachable(`no ${what}`),
+    onSome: (value) => value,
+  });
 
-const isTable = (node: Node): node is Table => P.isTagged(node, "Table");
+const isTable = (node: Node): node is Table => Predicate.isTagged(node, "Table");
 const tableOf = (source: string): Table =>
-  some(Arr.findFirst(parse(source).children, isTable), "table");
+  some(Array.findFirst(parse(source).children, isTable), "table");
 
 const text = (cell: TableCell): string => stripToText(cell.content).trim();
 /** Each grid row as its slots' text, a spanned slot marked with `^`. */
 const layout = (grid: readonly (readonly GridCell[])[]): string[][] =>
   grid.map((row) => row.map((slot) => (slot.origin ? text(slot.cell) : `^${text(slot.cell)}`)));
 /** A record's fields as plain text. */
-const fieldsText = (fields: HashMap.HashMap<string, TableCell>): R.ReadonlyRecord<string, string> =>
-  R.fromEntries(
-    Arr.map(Arr.fromIterable(HashMap.entries(fields)), ([k, v]) => [k, text(v)] as const),
+const fieldsText = (
+  fields: HashMap.HashMap<string, TableCell>,
+): Record.ReadonlyRecord<string, string> =>
+  Record.fromEntries(
+    Array.map(
+      Array.fromIterable(HashMap.entries(fields)),
+      ([key, value]) => [key, text(value)] as const,
+    ),
   );
 
 describe("tableGrid", () => {
@@ -88,11 +96,11 @@ describe("tableRecords", () => {
       "{|\n! Name !! [[Country]] !! \n|-\n| rowspan=2 | Ada || UK || 1815\n|-\n| [[France]] || 1900\n|}",
     );
     const records = tableRecords(table);
-    expect(records.map((r) => fieldsText(r.fields))).toEqual([
+    expect(records.map((record) => fieldsText(record.fields))).toEqual([
       { Name: "Ada", Country: "UK", "3": "1815" },
       { Name: "Ada", Country: "France", "3": "1900" },
     ]);
-    expect(records.map((r) => Option.isNone(r.rowHeader))).toEqual([true, true]);
+    expect(records.map((record) => Option.isNone(record.rowHeader))).toEqual([true, true]);
   });
 
   it("takes each row's leading ! cell as its row header", () => {
@@ -100,7 +108,7 @@ describe("tableRecords", () => {
       "{|\n! !! 2020 !! 2021\n|-\n! Apples\n| 3 || 4\n|-\n! Pears\n| 5 || 6\n|}",
     );
     const records = tableRecords(table);
-    expect(records.map((r) => Option.map(r.rowHeader, text))).toEqual([
+    expect(records.map((record) => Option.map(record.rowHeader, text))).toEqual([
       Option.some("Apples"),
       Option.some("Pears"),
     ]);
@@ -113,7 +121,7 @@ describe("tableRecords", () => {
 
   it("keys every row by column number when there is no header row", () => {
     const records = tableRecords(tableOf("{|\n| a || b\n|-\n| c || d\n|}"));
-    expect(records.map((r) => fieldsText(r.fields))).toEqual([
+    expect(records.map((record) => fieldsText(record.fields))).toEqual([
       { "1": "a", "2": "b" },
       { "1": "c", "2": "d" },
     ]);

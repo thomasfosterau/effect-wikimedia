@@ -1,10 +1,10 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
 import * as Schema from "effect/Schema";
@@ -79,7 +79,7 @@ const requireEntityId = (id: string): Effect.Effect<EntityId, InvalidRequest> =>
 /** The `props` and `languages` parameters for `options`; an empty `languages` means all languages. */
 const facetParams = (options?: GetEntitiesOptions) => ({
   props: (options?.props ?? DEFAULT_PROPS).join("|"),
-  languages: Arr.join(options?.languages ?? [], "|"),
+  languages: Array.join(options?.languages ?? [], "|"),
 });
 
 /** One `wbgetentities` request for `ids` (at most {@link MAX_IDS_PER_REQUEST}, already validated). */
@@ -126,7 +126,7 @@ const fetchWith = <A>(
           onSome: (response) => Effect.succeed(normalise(response)),
           onNone: () =>
             ids.length === 1
-              ? Effect.succeed(R.empty<string, A>())
+              ? Effect.succeed(Record.empty<string, A>())
               : Effect.map(
                   Effect.forEach(
                     ids,
@@ -141,7 +141,9 @@ const fetchWith = <A>(
 
 /** Merges keyed records, later keys winning. */
 const mergeRecords = <A>(records: readonly Record<string, A>[]): Record<string, A> =>
-  Arr.reduce(records, R.empty<string, A>(), (merged, record) => Object.assign(merged, record));
+  Array.reduce(records, Record.empty<string, A>(), (merged, record) =>
+    Object.assign(merged, record),
+  );
 
 /** {@link fetchWith} reading items. */
 const fetchEntities = (
@@ -180,10 +182,11 @@ export const getEntities = Effect.fn("Wikidata.getEntities")(function* (
   const client = yield* WikimediaClient;
   const { props, languages } = facetParams(options);
   const records = yield* Effect.forEach(
-    Arr.chunksOf(validated, MAX_IDS_PER_REQUEST),
+    Array.chunksOf(validated, MAX_IDS_PER_REQUEST),
     (group) => fetchEntities(client, host, group, props, languages, retry),
     { concurrency: 1 },
   );
+
   return mergeRecords(records);
 });
 
@@ -213,10 +216,11 @@ export const getLexemes = Effect.fn("Wikidata.getLexemes")(function* (
   yield* requireAction("getLexemes");
   const client = yield* WikimediaClient;
   const records = yield* Effect.forEach(
-    Arr.chunksOf(Arr.dedupe(validated), MAX_IDS_PER_REQUEST),
+    Array.chunksOf(Array.dedupe(validated), MAX_IDS_PER_REQUEST),
     (group) => fetchWith(normaliseLexemes, client, host, group, "claims", "", retry),
     { concurrency: 1 },
   );
+
   return mergeRecords(records);
 });
 
@@ -255,7 +259,7 @@ const entityResolver = RequestResolver.makeGrouped<
     fetchEntities(
       client,
       host,
-      Arr.dedupe(Arr.map(entries, (entry) => entry.request.id)),
+      Array.dedupe(Array.map(entries, (entry) => entry.request.id)),
       props,
       languages,
       Option.getOrUndefined(retry),
@@ -267,7 +271,7 @@ const entityResolver = RequestResolver.makeGrouped<
           (entry) =>
             Request.complete(
               entry,
-              Exit.map(exit, (items) => R.get(items, entry.request.id)),
+              Exit.map(exit, (items) => Record.get(items, entry.request.id)),
             ),
           { concurrency: 1, discard: true },
         ),
@@ -445,5 +449,6 @@ export const searchEntities = Effect.fn("Wikidata.searchEntities")(function* (
     WbSearchResponse,
     retry,
   );
+
   return normaliseSearch(response);
 });

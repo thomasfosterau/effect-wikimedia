@@ -17,7 +17,7 @@ import { it, layer } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Struct from "effect/Struct";
 import * as Arbitrary from "effect/Arbitrary";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Order from "effect/Order";
 import * as Schema from "effect/Schema";
@@ -44,11 +44,11 @@ function assertSpanFidelity(source: string, doc: ReturnType<typeof parse>): void
 layer(NodeServices.layer)("corpus round-trip", (it) => {
   it.effect("tests every .txt fixture", () =>
     Effect.gen(function* () {
-      expect(Arr.sort(yield* readFixtureNames(".txt"), Order.String)).toEqual([...FIXTURES]);
+      expect(Array.sort(yield* readFixtureNames(".txt"), Order.String)).toEqual([...FIXTURES]);
     }),
   );
 
-  Arr.forEach(FIXTURES, (name) => {
+  Array.forEach(FIXTURES, (name) => {
     it.effect(`round-trips ${name} byte-identically`, () =>
       Effect.gen(function* () {
         const text = yield* readFixture(name);
@@ -69,7 +69,7 @@ layer(NodeServices.layer)("corpus round-trip", (it) => {
       Effect.gen(function* () {
         const text = yield* readFixture(name);
         const doc = parse(text);
-        const cursor = Arr.reduce(doc.children, 0, (start, node) => {
+        const cursor = Array.reduce(doc.children, 0, (start, node) => {
           expect(node.span.start).toBe(start);
           return node.span.end;
         });
@@ -88,7 +88,7 @@ const FUZZ_ALPHABET = "{}[]<>|='\"&#;-!/*abcde 12\nö".split("");
 /** Strings of up to 200 characters from {@link FUZZ_ALPHABET}, shrinking toward shorter ones. */
 const Wikiish = Arbitrary.array(Arbitrary.schema(Schema.Literals(FUZZ_ALPHABET)), {
   maxLength: 200,
-}).pipe(Arbitrary.map(Arr.join("")));
+}).pipe(Arbitrary.map(Array.join("")));
 
 describe("fuzz: never throws, always round-trips", () => {
   it.prop(
@@ -114,7 +114,7 @@ describe("fuzz: never throws, always round-trips", () => {
       "&#".repeat(200),
       "|=".repeat(300),
     ];
-    Arr.forEach(cases, (input) => {
+    Array.forEach(cases, (input) => {
       let out = "";
       expect(
         () => {

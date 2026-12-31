@@ -1,6 +1,6 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { lenientArray } from "../core/index.ts";
@@ -10,7 +10,7 @@ const optString = Schema.optional(Schema.String);
 const optNumber = Schema.optional(Schema.Finite);
 const optBoolean = Schema.optional(Schema.Boolean);
 const instant = (raw?: string) => Option.flatMap(opt(raw), (text) => DateTime.make(text));
-const present = <A>(rows?: ReadonlyArray<A>) => Arr.filter(rows ?? [], P.isNotUndefined);
+const present = <A>(rows?: ReadonlyArray<A>) => Array.filter(rows ?? [], Predicate.isNotUndefined);
 
 const IdentifierWire = Schema.Struct({ identifier: optString });
 const NamespaceWire = Schema.Struct({ identifier: optNumber });
@@ -231,7 +231,7 @@ export interface Article {
 }
 
 const named = (rows?: typeof NamedList.Type) =>
-  Arr.map(present(rows), (row): NamedPage => ({ name: row.name, url: opt(row.url) }));
+  Array.map(present(rows), (row): NamedPage => ({ name: row.name, url: opt(row.url) }));
 
 /** An article from its wire form. */
 export const toArticle = (wire: typeof ArticleWire.Type): Article => ({
@@ -245,7 +245,7 @@ export const toArticle = (wire: typeof ArticleWire.Type): Article => ({
   language: opt(wire.in_language?.identifier),
   project: opt(wire.is_part_of?.identifier),
   mainEntity: opt(wire.main_entity?.identifier),
-  additionalEntities: Arr.flatMap(present(wire.additional_entities), (entity) =>
+  additionalEntities: Array.flatMap(present(wire.additional_entities), (entity) =>
     Option.toArray(opt(entity.identifier)),
   ),
   version: Option.map(opt(wire.version), (version): Revision => ({
@@ -266,7 +266,7 @@ export const toArticle = (wire: typeof ArticleWire.Type): Article => ({
   })),
   html: opt(wire.article_body?.html),
   wikitext: opt(wire.article_body?.wikitext),
-  licenses: Arr.map(present(wire.license), (license): License => ({
+  licenses: Array.map(present(wire.license), (license): License => ({
     identifier: opt(license.identifier),
     name: opt(license.name),
     url: opt(license.url),

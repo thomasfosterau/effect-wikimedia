@@ -13,7 +13,7 @@ import { layer } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assertInstanceOf } from "@effect/vitest/utils";
 import { expect } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -35,6 +35,7 @@ class DiskGone extends Schema.TaggedError<DiskGone, { readonly brand: unique sym
 const multistream = Effect.fn("multistream")(function* () {
   const dumpPath = yield* fixturePath("dumps/multistream.xml.bz2");
   const indexPath = yield* fixturePath("dumps/multistream-index.txt.bz2");
+
   const ranges = (): Stream.Stream<
     Dumps.MultistreamRange,
     Dumps.SourceError | Dumps.MultistreamIndexError
@@ -52,7 +53,7 @@ const collect = <A, E>(stream: Stream.Stream<A, E>): Effect.Effect<ReadonlyArray
   Stream.runCollect(stream);
 
 const titles = (records: ReadonlyArray<Dumps.PageRevisionRecord>) =>
-  Arr.map(records, (r) => Option.getOrNull(r.page.title));
+  Array.map(records, (record) => Option.getOrNull(record.page.title));
 
 /** A worker pool of `size` in-process workers serving `open`'s ranges, as an `RpcClient.Protocol`. */
 const pool = <E>(
@@ -79,7 +80,7 @@ layer(NodeServices.layer)("record schemas", (it) => {
       const records = yield* collect(ranges().pipe(Dumps.multistreamPageRecords(openRange)));
       expect(records.length).toBeGreaterThan(0);
       const json = Schema.fromJsonString(Schema.toCodecJson(Dumps.PageRevisionRecord));
-      Arr.forEach(records, (record) => {
+      Array.forEach(records, (record) => {
         const wire = structuredClone(Schema.encodeSync(Dumps.PageRevisionRecord)(record));
         expect(Schema.decodeSync(Dumps.PageRevisionRecord)(wire)).toEqual(record);
         expect(Schema.decodeSync(json)(Schema.encodeSync(json)(record))).toEqual(record);

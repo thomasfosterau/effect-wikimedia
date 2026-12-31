@@ -121,6 +121,7 @@ const bundleImporting = Effect.fn("bundleImporting")(function* (namespace: Surfa
       }),
     catch: (cause) => new BundleFailed({ namespace, cause }),
   });
+
   return expectDefined(result.outputFiles?.[0]?.text, "esbuild output");
 });
 

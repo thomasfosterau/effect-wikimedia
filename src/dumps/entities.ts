@@ -33,12 +33,12 @@
  * @module dumps/entities
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import {
   decodeEntity,
   decodeLexeme,
@@ -119,9 +119,9 @@ const MAX_RAW_LENGTH = 500;
  */
 export function stripFraming(line: string): Option.Option<string> {
   const trimmed = line.trim();
-  if (Str.isEmpty(trimmed) || trimmed === "[" || trimmed === "]") return Option.none();
+  if (String.isEmpty(trimmed) || trimmed === "[" || trimmed === "]") return Option.none();
   const body = trimmed.endsWith(",") ? trimmed.slice(0, -1).trim() : trimmed;
-  return Str.isEmpty(body) ? Option.none() : Option.some(body);
+  return String.isEmpty(body) ? Option.none() : Option.some(body);
 }
 
 /** Parses a line's JSON text; `None` when it is not JSON. */
@@ -251,7 +251,7 @@ export const lexemeRecords = <E, R>(
 ): Stream.Stream<LexemeRecord, E, R> => recordsWith(bytes, decodeLexemeLine);
 
 /** Refines an {@link EntityRecord} to a successful {@link EntityHit}. */
-const isHit = (record: EntityRecord): record is EntityHit => P.isTagged(record, "entity");
+const isHit = (record: EntityRecord): record is EntityHit => Predicate.isTagged(record, "entity");
 
 /**
  * Projects an {@link EntityRecord} stream down to just the successfully
@@ -264,7 +264,7 @@ export const onlyEntities = <E, R>(
 ): Stream.Stream<WikidataItem, E, R> =>
   records.pipe(
     Stream.filter(isHit),
-    Stream.map((r) => r.item),
+    Stream.map((entityHit) => entityHit.item),
   );
 
 /**
@@ -275,8 +275,8 @@ export const onlyLexemes = <E, R>(
   records: Stream.Stream<LexemeRecord, E, R>,
 ): Stream.Stream<WikidataLexeme, E, R> =>
   records.pipe(
-    Stream.filter((record): record is LexemeHit => P.isTagged(record, "lexeme")),
-    Stream.map((r) => r.lexeme),
+    Stream.filter((record): record is LexemeHit => Predicate.isTagged(record, "lexeme")),
+    Stream.map((lexemeHit) => lexemeHit.lexeme),
   );
 
 // ── Pure predicates (compose with Stream.filter) ─────────────────────────
@@ -290,7 +290,7 @@ export function hasType(item: WikidataItem, type: string): boolean {
 export function hasClaim(item: WikidataItem, property: string): boolean {
   return Option.exists(parsePropertyId(property), (validated) => {
     const statements = item.claims[validated];
-    return statements !== undefined && Arr.isReadonlyArrayNonEmpty(statements);
+    return statements !== undefined && Array.isReadonlyArrayNonEmpty(statements);
   });
 }
 

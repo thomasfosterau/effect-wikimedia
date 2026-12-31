@@ -8,7 +8,7 @@
 import { it } from "@effect/vitest";
 import { assertInstanceOf } from "@effect/vitest/utils";
 import { describe, expect } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -45,7 +45,8 @@ const threePages: Core.WikimediaTestRoutes = (request) => {
 
 const paramsOf = (url: string) => new URL(url).searchParams;
 
-const titlesOf = (pages: ReadonlyArray<Action.ListedPage>) => Arr.map(pages, (page) => page.title);
+const titlesOf = (pages: ReadonlyArray<Action.ListedPage>) =>
+  Array.map(pages, (page) => page.title);
 
 describe("Action.query", () => {
   it.effect("follows continue until an answer has none", () =>
@@ -57,7 +58,7 @@ describe("Action.query", () => {
       expect(titlesOf(pages)).toEqual(["Alpha", "Beta", "Gamma", "Category:Delta"]);
       expect(pages[3]?.namespace).toEqual(Option.some(14));
       expect(urls).toHaveLength(3);
-      const [first, second, third] = Arr.map(urls, paramsOf);
+      const [first, second, third] = Array.map(urls, paramsOf);
       expect(first?.get("continue")).toBe("");
       expect(first?.get("cmtitle")).toBe("Category:Physics");
       expect(first?.get("formatversion")).toBe("2");

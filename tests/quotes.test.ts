@@ -7,15 +7,15 @@ import { nth } from "./helpers/narrow.ts";
  * @module tests/quotes
  */
 
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
 import { describe, expect, it } from "vite-plus/test";
 import { type Formatting, type Node, parse } from "../src/wikitext/index.ts";
 
-const isFormatting = (n: Node): n is Formatting => P.isTagged(n, "Formatting");
+const isFormatting = (node: Node): node is Formatting => Predicate.isTagged(node, "Formatting");
 
 function formatting(src: string): Formatting[] {
-  return Arr.filter(parse(src).children, isFormatting);
+  return Array.filter(parse(src).children, isFormatting);
 }
 
 describe("apostrophe run normalisation", () => {
@@ -26,16 +26,16 @@ describe("apostrophe run normalisation", () => {
   });
 
   it("treats a run of four as one literal apostrophe plus bold", () => {
-    const f = nth(formatting("''''x''''"), 0);
-    expect(f.mode).toBe("bold");
-    expect(f.leadingLiterals).toBe(1);
-    expect(f.marks).toBe("''''"); // literal text preserved verbatim
+    const nthResult = nth(formatting("''''x''''"), 0);
+    expect(nthResult.mode).toBe("bold");
+    expect(nthResult.leadingLiterals).toBe(1);
+    expect(nthResult.marks).toBe("''''"); // literal text preserved verbatim
   });
 
   it("treats surplus over five as leading literals plus bold-italic", () => {
-    const f = nth(formatting("'''''''x"), 0); // seven apostrophes
-    expect(f.mode).toBe("bold-italic");
-    expect(f.leadingLiterals).toBe(2);
+    const nthResult = nth(formatting("'''''''x"), 0); // seven apostrophes
+    expect(nthResult.mode).toBe("bold-italic");
+    expect(nthResult.leadingLiterals).toBe(2);
   });
 });
 
@@ -43,14 +43,14 @@ describe("odd-bold single-letter heuristic", () => {
   it("reinterprets a lone bold opener after a single-letter word as italic", () => {
     // "I'''m" — MediaWiki reads the ''' as '' + a literal apostrophe, so the
     // run becomes italic (the classic apostrophe-jungle case).
-    const f = formatting("I'''m sure''");
-    expect(nth(f, 0).mode).toBe("italic");
-    expect(nth(f, 0).leadingLiterals).toBe(1);
+    const formattings = formatting("I'''m sure''");
+    expect(nth(formattings, 0).mode).toBe("italic");
+    expect(nth(formattings, 0).leadingLiterals).toBe(1);
   });
 
   it("leaves an even number of bold markers as bold", () => {
     const runs = formatting("'''a''' and '''b'''");
-    expect(runs.every((r) => r.mode === "bold")).toBe(true);
+    expect(runs.every((run) => run.mode === "bold")).toBe(true);
   });
 
   it("resolves each line independently", () => {
@@ -61,20 +61,20 @@ describe("odd-bold single-letter heuristic", () => {
 });
 
 /** Whether `r` is a `'''` reinterpreted as a literal `'` followed by `''`. */
-const isReinterpreted = (r: Formatting): boolean =>
-  r.marks.length >= 3 && r.marks.length - r.leadingLiterals === 2;
+const isReinterpreted = (result: Formatting): boolean =>
+  result.marks.length >= 3 && result.marks.length - result.leadingLiterals === 2;
 
 /** Which run on a one-line `src` is a reinterpreted `'''` (`-1` for none), checking it reads as `'` + `''`. */
 const reinterpreted = (src: string): number => {
   const runs = formatting(src);
-  expect(runs.filter(isReinterpreted).map((r) => r.mode)).not.toContain("bold");
+  expect(runs.filter(isReinterpreted).map((run) => run.mode)).not.toContain("bold");
   return runs.findIndex(isReinterpreted);
 };
 
 describe("odd-bold heuristic matches doQuotes", () => {
   it("leaves a lone bold run bold when the line has no italics (the issue's repro)", () => {
-    const [f] = formatting("The '''bold");
-    expect(f).toMatchObject({ mode: "bold", leadingLiterals: 0 });
+    const [field] = formatting("The '''bold");
+    expect(field).toMatchObject({ mode: "bold", leadingLiterals: 0 });
   });
 
   it("leaves odd bold with even italics alone", () => {

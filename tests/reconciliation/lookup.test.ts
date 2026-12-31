@@ -29,13 +29,13 @@ import { it, layer } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assertInstanceOf } from "@effect/vitest/utils";
 import { describe, expect } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -105,7 +105,7 @@ const stubWikimediaClient = Layer.succeed(Core.WikimediaClient, {
     const { routes, requests } = yield* CurrentStub;
     requests.push(request);
     const route = Option.getOrUndefined(
-      Option.flatMap(routeKeyFor(request), (key) => R.get(routes, key)),
+      Option.flatMap(routeKeyFor(request), (key) => Record.get(routes, key)),
     );
     if (route?.fail) return yield* route.fail;
     // Decode the wire-shaped body with the caller's schema, as the real client does.
@@ -327,7 +327,7 @@ layer(stubLookupLayer)("WikidataLookup.searchByIdentifier", (it) => {
         // The statement clause travelled as the search query parameter.
         expect(requests[0]?.params?.srsearch).toBe('haswbstatement:"P214=113230702"');
         // Exactly one enrichment call, with the de-duplicated id.
-        const enrich = requests.find((r) => r.params?.action === "wbgetentities");
+        const enrich = requests.find((request) => request.params?.action === "wbgetentities");
         expect(enrich?.params?.ids).toBe("Q42");
         return candidates;
       }),
@@ -343,7 +343,7 @@ layer(stubLookupLayer)("WikidataLookup.searchByIdentifier", (it) => {
         lookup.searchByIdentifier({ property: "P214", value: "999999" }),
       );
       expect(result).toEqual([]);
-      expect(requests.some((r) => r.params?.action === "wbgetentities")).toBe(false);
+      expect(requests.some((request) => request.params?.action === "wbgetentities")).toBe(false);
     }),
   );
 
@@ -397,7 +397,9 @@ layer(stubLookupLayer)("WikidataLookup.searchByIdentifier", (it) => {
     Effect.gen(function* () {
       // 25 distinct titles plus a repeat of the first — de-duplication and the
       // MAX_CANDIDATES(20) cap both apply before any enrichment call is built.
-      const hits = Array.from({ length: 25 }, (_, i) => ({ title: `Q${i + 1}` }));
+      const hits = globalThis.Array.from({ length: 25 }, (_, index) => ({
+        title: `Q${index + 1}`,
+      }));
       hits.push({ title: "Q1" });
       const { requests, provideStub } = stubClient({
         "list=search": { body: { query: { search: hits } } },
@@ -406,10 +408,10 @@ layer(stubLookupLayer)("WikidataLookup.searchByIdentifier", (it) => {
       yield* withLookup(provideStub, (lookup) =>
         lookup.searchByIdentifier({ property: "P214", value: "113230702" }),
       );
-      const enrich = requests.find((r) => r.params?.action === "wbgetentities");
+      const enrich = requests.find((request) => request.params?.action === "wbgetentities");
       const ids = (enrich?.params?.ids ?? "").split("|");
       expect(ids).toHaveLength(20);
-      expect(ids).toEqual(Arr.dedupe(ids));
+      expect(ids).toEqual(Array.dedupe(ids));
     }),
   );
 
@@ -617,9 +619,9 @@ const calendarTimeClaim = (calendarmodel?: string | number) => ({
     datavalue: {
       type: "time",
       // `calendarTimeClaim()` omits the key rather than sending `undefined`.
-      value: R.filter(
+      value: Record.filter(
         { time: "+1452-04-15T00:00:00Z", precision: 11, calendarmodel },
-        P.isNotUndefined,
+        Predicate.isNotUndefined,
       ),
     },
   },
@@ -634,7 +636,7 @@ const precisionTimeClaim = (precision?: number) => ({
     datavalue: {
       type: "time",
       // `precisionTimeClaim()` omits the key rather than sending `undefined`.
-      value: R.filter({ time: "+1952-00-00T00:00:00Z", precision }, P.isNotUndefined),
+      value: Record.filter({ time: "+1952-00-00T00:00:00Z", precision }, Predicate.isNotUndefined),
     },
   },
 });
@@ -723,7 +725,9 @@ layer(Layer.merge(stubLookupLayer, NodeServices.layer))("WikidataLookup.enrich",
       ]);
       // The request targeted the fixed wbgetentities endpoint for the QID.
       expect(
-        requests.some((r) => r.params?.action === "wbgetentities" && r.params?.ids === "Q42"),
+        requests.some(
+          (request) => request.params?.action === "wbgetentities" && request.params?.ids === "Q42",
+        ),
       ).toBe(true);
     }),
   );
@@ -767,13 +771,13 @@ layer(Layer.merge(stubLookupLayer, NodeServices.layer))("WikidataLookup.enrich",
       });
       const facts = yield* loadFacts(provideStub, "Q42");
 
-      expect(facts.facts.filter(WikidataFact.guards.Identifier).map((f) => f.value)).toEqual([
+      expect(facts.facts.filter(WikidataFact.guards.Identifier).map((fact) => fact.value)).toEqual([
         "113230702",
       ]);
-      expect(facts.facts.filter(WikidataFact.guards.Date).map((f) => f.time)).toEqual([
+      expect(facts.facts.filter(WikidataFact.guards.Date).map((fact) => fact.time)).toEqual([
         "1952-03-11T00:00:00Z",
       ]);
-      expect(facts.facts.filter(WikidataFact.guards.Image).map((f) => f.filename)).toEqual([
+      expect(facts.facts.filter(WikidataFact.guards.Image).map((fact) => fact.filename)).toEqual([
         "Right.jpg",
       ]);
     }),
@@ -908,11 +912,11 @@ layer(Layer.merge(stubLookupLayer, NodeServices.layer))("WikidataLookup.enrich",
 
       expect(facts.facts.map((fact) => Struct.get(fact, "_tag"))).toEqual([
         "Item",
-        ...Array.from({ length: 6 }, () => "Identifier"),
+        ...globalThis.Array.from({ length: 6 }, () => "Identifier"),
         "Date",
         "Image",
       ]);
-      Arr.forEach(facts.facts, (fact) => {
+      Array.forEach(facts.facts, (fact) => {
         expect(Schema.decodeSync(WikidataFact)(fact)).toEqual(fact);
       });
       // `match` is exhaustive over the four kinds.
@@ -970,7 +974,7 @@ layer(Layer.merge(stubLookupLayer, NodeServices.layer))("WikidataLookup.enrich",
         });
         const facts = yield* enrichEffect(provideStub, "Q1");
         // Only the QID self-link survives.
-        expect(Option.map(facts, (f) => f.facts)).toEqual(
+        expect(Option.map(facts, (wikidataFacts) => wikidataFacts.facts)).toEqual(
           Option.some([{ _tag: "Item", qid: "Q1", iri: "http://www.wikidata.org/entity/Q1" }]),
         );
       }),
@@ -1069,7 +1073,7 @@ const itemClaim = (property: string, target: string, rank = "normal") => ({
 
 /** A `wbgetentities` body of items, each with only the given claims. */
 const itemsBody = (items: Record<string, Record<string, readonly unknown[]>>) => ({
-  entities: R.map(items, (claims, id) => ({ id, claims })),
+  entities: Record.map(items, (claims, id) => ({ id, claims })),
 });
 
 /** Runs one `WikidataLookup` method through `provideStub`. */
@@ -1103,8 +1107,8 @@ layer(stubLookupLayer)("WikidataLookup.searchByLabel instanceOf", (it) => {
         // Not returned by the claims fetch: left empty rather than dropped.
         { qid: "Q167646", instanceOf: [] },
       ]);
-      const fetches = requests.filter((r) => r.params?.action === "wbgetentities");
-      expect(fetches.map((r) => [r.params?.ids, r.params?.props])).toEqual([
+      const fetches = requests.filter((request) => request.params?.action === "wbgetentities");
+      expect(fetches.map((fetch) => [fetch.params?.ids, fetch.params?.props])).toEqual([
         ["Q90|Q167646", "claims"],
       ]);
     }),
@@ -1121,7 +1125,7 @@ layer(stubLookupLayer)("WikidataLookup.searchByLabel instanceOf", (it) => {
         },
       });
       const candidates = yield* runLookup(provideStub, (lookup) => lookup.searchByLabel("Paris"));
-      expect(candidates.map((c) => c.instanceOf)).toEqual([["Q515"]]);
+      expect(candidates.map((candidate) => candidate.instanceOf)).toEqual([["Q515"]]);
     }),
   );
 
@@ -1131,7 +1135,7 @@ layer(stubLookupLayer)("WikidataLookup.searchByLabel instanceOf", (it) => {
         "action=wbsearchentities": { body: { search: [] } },
       });
       yield* runLookup(provideStub, (lookup) => lookup.searchByLabel("zzz"));
-      expect(requests.map((r) => r.params?.action)).toEqual(["wbsearchentities"]);
+      expect(requests.map((request) => request.params?.action)).toEqual(["wbsearchentities"]);
     }),
   );
 });
@@ -1373,13 +1377,13 @@ layer(stubLookupLayer)("WikidataLookup.classify", (it) => {
         { qid: "Q2221906", depth: 2 },
       ]);
       // The item, then one batched fetch per level; claims only.
-      expect(requests.map((r) => r.params?.ids)).toEqual([
+      expect(requests.map((request) => request.params?.ids)).toEqual([
         "Q90",
         "Q515|Q484170",
         "Q486972|Q6501447",
         "Q2221906|Q43229",
       ]);
-      expect(requests.every((r) => r.params?.props === "claims")).toBe(true);
+      expect(requests.every((request) => request.params?.props === "claims")).toBe(true);
     }),
   );
 
@@ -1445,7 +1449,7 @@ layer(stubLookupLayer)("WikidataLookup.classify, concurrently", (it) => {
       );
       expect(first).toEqual([{ qid: "Q43229", depth: 2 }]);
       expect(second).toEqual(first);
-      expect(requests.map((r) => r.params?.ids)).toEqual([
+      expect(requests.map((request) => request.params?.ids)).toEqual([
         "Q90",
         "Q515|Q484170",
         "Q486972|Q6501447",
@@ -1477,7 +1481,7 @@ layer(
       expect(yield* classify).toEqual(expected);
       expect(yield* classify).toEqual(expected);
       // The second call fetches only the item; its classes come from the cache.
-      expect(requests.map((r) => r.params?.ids)).toEqual([
+      expect(requests.map((request) => request.params?.ids)).toEqual([
         "Q90",
         "Q515|Q484170",
         "Q486972|Q6501447",
@@ -1495,7 +1499,7 @@ layer(
       yield* classify;
       yield* TestClock.adjust(DEFAULT_CLASS_HIERARCHY_TTL);
       yield* classify;
-      expect(requests.map((r) => r.params?.ids)).toEqual([
+      expect(requests.map((request) => request.params?.ids)).toEqual([
         "Q90",
         "Q515|Q484170",
         "Q90",
@@ -1633,7 +1637,9 @@ layer(Layer.merge(stubLookupLayer, NodeServices.layer))(
         const { requests, provideStub } = stubClient({
           "action=wbgetentities": {
             body: {
-              entities: R.fromEntries(Arr.map(qids, (qid) => [qid, enrichBody(qid).entities[qid]])),
+              entities: Record.fromEntries(
+                Array.map(qids, (qid) => [qid, enrichBody(qid).entities[qid]]),
+              ),
             },
           },
         });
@@ -1641,10 +1647,10 @@ layer(Layer.merge(stubLookupLayer, NodeServices.layer))(
           concurrency: "unbounded",
         });
 
-        expect(Arr.map(results, (facts) => Option.map(facts, (f) => f.qid))).toEqual(
-          Arr.map(qids, Option.some),
-        );
-        expect(Arr.map(requests, (r) => r.params?.ids)).toEqual(["Q1|Q2|Q3"]);
+        expect(
+          Array.map(results, (facts) => Option.map(facts, (wikidataFacts) => wikidataFacts.qid)),
+        ).toEqual(Array.map(qids, Option.some));
+        expect(Array.map(requests, (request) => request.params?.ids)).toEqual(["Q1|Q2|Q3"]);
       }),
     );
 
@@ -1677,7 +1683,7 @@ layer(Layer.merge(stubLookupLayer, NodeServices.layer))(
           (qid) => Effect.flip(enrichEffect(provideStub, qid)),
           { concurrency: "unbounded" },
         );
-        expect(Arr.every(errors, P.isTagged("LookupFailed"))).toBe(true);
+        expect(Array.every(errors, Predicate.isTagged("LookupFailed"))).toBe(true);
         expect(requests).toHaveLength(1);
       }),
     );

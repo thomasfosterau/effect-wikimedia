@@ -10,7 +10,7 @@
 
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Action, Commons, Core, Reconciliation, Rest, Sparql, Wikidata } from "../src/index.ts";
@@ -34,14 +34,17 @@ const sentUrls = <A, E>(
       provideLayer(Reconciliation.wikidataLookupClientLayer.pipe(Layer.provideMerge(client))),
       Effect.exit,
     );
+
     return urls;
   });
 
 /** Asserts `urls` holds `count` Action API URLs, each carrying exactly one `origin=*`. */
 const expectAnonymousCors = (urls: readonly URL[], count: number) => {
   expect(urls).toHaveLength(count);
-  expect(urls.map((url) => url.pathname)).toEqual(Arr.replicate("/w/api.php", count));
-  expect(urls.map((url) => url.searchParams.getAll("origin"))).toEqual(Arr.replicate(["*"], count));
+  expect(urls.map((url) => url.pathname)).toEqual(Array.replicate("/w/api.php", count));
+  expect(urls.map((url) => url.searchParams.getAll("origin"))).toEqual(
+    Array.replicate(["*"], count),
+  );
 };
 
 describe("Action API requests (/w/api.php)", () => {

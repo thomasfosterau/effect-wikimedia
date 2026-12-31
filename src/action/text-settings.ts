@@ -90,6 +90,7 @@ export const getSiteTextConfig = Effect.fn("Action.getSiteTextConfig")(function*
     SiteTextConfigResponse,
     retry,
   );
+
   return normaliseSiteTextConfig(response);
 });
 
@@ -160,6 +161,7 @@ export const makeSiteTextConfigCache = Effect.fnUntraced(function* (
     capacity: options.capacity ?? DEFAULT_SITE_TEXT_CONFIG_CAPACITY,
     timeToLive: (exit) => (Exit.isSuccess(exit) ? timeToLive : 0),
   });
+
   const lookup = (host: string): Effect.Effect<SiteTextConfig, WikimediaError> =>
     Option.match(normaliseWikimediaHost(host), {
       onNone: () => Effect.fail(new InvalidRequest({ kind: "host", value: host })),

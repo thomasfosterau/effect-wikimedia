@@ -1,8 +1,8 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import {
@@ -76,18 +76,21 @@ const ContinueField = Schema.Record(
 /** The continuation keys and string values of an answer's `continue` object, bounded. */
 const continuationOf = (raw: Option.Option<typeof ContinueField.Type>): Option.Option<Continue> =>
   Option.flatMap(raw, (fields) => {
-    const kept = Arr.take(
-      Arr.flatMap(R.toEntries(fields), ([key, value]): ReadonlyArray<readonly [string, string]> => {
-        const text = value === undefined ? "" : String(value);
-        return value !== undefined &&
-          CONTINUE_KEY.test(key) &&
-          text.length <= MAX_CONTINUE_VALUE_LENGTH
-          ? [[key, text]]
-          : [];
-      }),
+    const kept = Array.take(
+      Array.flatMap(
+        Record.toEntries(fields),
+        ([key, value]): ReadonlyArray<readonly [string, string]> => {
+          const text = value === undefined ? "" : String(value);
+          return value !== undefined &&
+            CONTINUE_KEY.test(key) &&
+            text.length <= MAX_CONTINUE_VALUE_LENGTH
+            ? [[key, text]]
+            : [];
+        },
+      ),
       MAX_CONTINUE_KEYS,
     );
-    return Arr.isArrayNonEmpty(kept) ? Option.some(R.fromEntries(kept)) : Option.none();
+    return Array.isArrayNonEmpty(kept) ? Option.some(Record.fromEntries(kept)) : Option.none();
   });
 
 /** The `action=query` answer around a caller's `query` schema. */
@@ -110,7 +113,7 @@ export interface QueryPage<A> {
 /** The caller's `params`, or {@link InvalidRequest} naming a reserved key. */
 const checkParams = (params: QueryParams): Effect.Effect<QueryParams, InvalidRequest> =>
   Option.match(
-    Arr.findFirst(R.keys(params), (key) => Arr.contains(RESERVED_PARAMS, key)),
+    Array.findFirst(Record.keys(params), (key) => Array.contains(RESERVED_PARAMS, key)),
     {
       onNone: () => Effect.succeed(params),
       onSome: (key) => Effect.fail(new InvalidRequest({ kind: "queryParam", value: key })),
@@ -147,6 +150,7 @@ export const queryOnce = Effect.fn("Action.queryOnce")(function* <S extends Sche
     QueryEnvelope(schema),
     retry,
   );
+
   const page: QueryPage<S["Type"]> = {
     value: Option.fromUndefinedOr(answer.query),
     next: continuationOf(Option.fromUndefinedOr(answer.continue)),
@@ -230,8 +234,8 @@ const namespaceOf = (ns?: number): Option.Option<number> =>
 const listedPages = (
   entries: NonNullable<(typeof PageListQuery.Type)[ListKey]>,
 ): ReadonlyArray<ListedPage> =>
-  Arr.getSomes(
-    Arr.map(entries, (entry) =>
+  Array.getSomes(
+    Array.map(entries, (entry) =>
       Option.flatMap(Option.fromUndefinedOr(entry), ({ pageid, title, ns }) =>
         Option.map(sanitiseText(title), (text) => ({
           pageId: toNonNegativeInt(pageid),
@@ -267,7 +271,7 @@ export type Namespaces = number | ReadonlyArray<number>;
 const namespaceParam = (prefix: string, namespace?: Namespaces): QueryParams =>
   namespace === undefined
     ? {}
-    : { [`${prefix}namespace`]: Arr.join(Arr.map(Arr.ensure(namespace), String), "|") };
+    : { [`${prefix}namespace`]: Array.join(Array.map(Array.ensure(namespace), String), "|") };
 
 /** The canonical namespace prefix MediaWiki accepts for a category on every wiki. */
 const CATEGORY_PREFIX = "Category:";
@@ -299,7 +303,7 @@ export const categoryMembers = (
           cmtitle: name.startsWith(CATEGORY_PREFIX) ? name : `${CATEGORY_PREFIX}${name}`,
           cmlimit: "max",
           ...namespaceParam("cm", options?.namespace),
-          ...(options?.type !== undefined && { cmtype: Arr.join(options.type, "|") }),
+          ...(options?.type !== undefined && { cmtype: Array.join(options.type, "|") }),
         },
         options,
       ),
@@ -412,9 +416,9 @@ const RevisionsQuery = Schema.Struct({
 
 /** The revisions of every page entry in a {@link RevisionsQuery} answer. */
 const revisionsOf = (answer: typeof RevisionsQuery.Type): ReadonlyArray<Revision> =>
-  Arr.flatMap(answer.pages ?? [], (page) =>
-    Arr.getSomes(
-      Arr.map(page?.revisions ?? [], (entry) =>
+  Array.flatMap(answer.pages ?? [], (page) =>
+    Array.getSomes(
+      Array.map(page?.revisions ?? [], (entry) =>
         Option.map(Option.fromUndefinedOr(entry), (revision) => ({
           revisionId: toNonNegativeInt(revision.revid),
           parentId: toNonNegativeInt(revision.parentid),
@@ -551,15 +555,15 @@ export const recentChanges = (
       rclimit: "max",
       ...timeParams("rc", options),
       ...namespaceParam("rc", options?.namespace),
-      ...(options?.type !== undefined && { rctype: Arr.join(options.type, "|") }),
+      ...(options?.type !== undefined && { rctype: Array.join(options.type, "|") }),
     },
     RecentChangesQuery,
     options,
   ).pipe(
     Stream.flatMap((answer) =>
       Stream.fromIterable(
-        Arr.getSomes(
-          Arr.map(answer.recentchanges ?? [], (entry) =>
+        Array.getSomes(
+          Array.map(answer.recentchanges ?? [], (entry) =>
             Option.flatMap(Option.fromUndefinedOr(entry), (change) =>
               Option.map(sanitiseText(change.title), (title): RecentChange => ({
                 type: Option.map(sanitiseText(change.type), (type) => type.slice(0, 40)),

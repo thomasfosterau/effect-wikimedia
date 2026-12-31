@@ -9,14 +9,14 @@
  * @module wikitext/query
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as HashMap from "effect/HashMap";
 import * as HashSet from "effect/HashSet";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
-import * as Str from "effect/String";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
+import * as String from "effect/String";
 import type { Document, Node, Param, Template } from "./ast.ts";
 import { NAMED_ENTITIES } from "./entities.ts";
 import { serializeNodes } from "./serialize.ts";
@@ -24,7 +24,8 @@ import { serializeNodes } from "./serialize.ts";
 /** A fragment or a whole document — the common input to the query helpers. */
 export type Fragment = Document | readonly Node[];
 
-const isNodeArray = (input: Fragment | Node): input is readonly Node[] => Array.isArray(input);
+const isNodeArray = (input: Fragment | Node): input is readonly Node[] =>
+  globalThis.Array.isArray(input);
 
 function nodesOf(input: Fragment): readonly Node[] {
   return isNodeArray(input) ? input : input.children;
@@ -36,14 +37,14 @@ const childFragments: (node: Node) => readonly (readonly Node[])[] = Match.type<
     Heading: (node) => [node.title],
     Template: (node) => [
       node.name,
-      ...node.params.flatMap((p) => [...Option.toArray(p.name), p.value]),
+      ...node.params.flatMap((param) => [...Option.toArray(param.name), param.value]),
     ],
     Argument: (node) => [node.name, ...Option.toArray(node.default)],
     Wikilink: (node) => [node.target, ...node.segments],
     ExternalLink: (node) => Option.toArray(node.label),
     Table: (node) => [
-      ...node.captions.map((c) => c.content),
-      ...node.rows.flatMap((r) => r.cells.map((c) => c.content)),
+      ...node.captions.map((caption) => caption.content),
+      ...node.rows.flatMap((row) => row.cells.map((cell) => cell.content)),
     ],
   }),
   Match.orElse((): readonly (readonly Node[])[] => []),
@@ -55,9 +56,9 @@ const childFragments: (node: Node) => readonly (readonly Node[])[] = Match.type<
  * Recursion is one level per nesting depth, never one per sibling.
  */
 function walkFragment(frag: readonly Node[], visitor: (node: Node) => boolean | void): void {
-  Arr.forEach(frag, (node) => {
+  Array.forEach(frag, (node) => {
     if (visitor(node) !== false) {
-      Arr.forEach(childFragments(node), (kid) => walkFragment(kid, visitor));
+      Array.forEach(childFragments(node), (kid) => walkFragment(kid, visitor));
     }
   });
 }
@@ -75,9 +76,9 @@ export function walk(input: Fragment, visitor: (node: Node) => boolean | void): 
 /** Collects every node (at any depth) matching `predicate`, in document order. */
 export function filter(input: Fragment, predicate: (node: Node) => boolean): Node[] {
   const collect = (frag: readonly Node[]): Node[] =>
-    Arr.flatMap(frag, (node) => {
+    Array.flatMap(frag, (node) => {
       const self = predicate(node) ? [node] : [];
-      return [...self, ...Arr.flatMap(childFragments(node), collect)];
+      return [...self, ...Array.flatMap(childFragments(node), collect)];
     });
   return collect(nodesOf(input));
 }
@@ -90,7 +91,7 @@ export function filter(input: Fragment, predicate: (node: Node) => boolean): Nod
  * upper-cases the first character (titles are first-letter-insensitive).
  */
 export function normaliseTemplateName(raw: string): string {
-  return Str.capitalize(raw.replace(/_/g, " ").trim().replace(/\s+/g, " "));
+  return String.capitalize(raw.replace(/_/g, " ").trim().replace(/\s+/g, " "));
 }
 
 /** The template's invocation name as plain text (raw, un-normalised, trimmed). */
@@ -108,7 +109,7 @@ export function findTemplates(input: Fragment, name?: string): Template[] {
   const out: Template[] = [];
   walk(input, (node) => {
     if (
-      P.isTagged(node, "Template") &&
+      Predicate.isTagged(node, "Template") &&
       (want === undefined || normaliseTemplateName(templateName(node)) === want)
     ) {
       out.push(node);
@@ -133,10 +134,10 @@ export function paramValue(param: Param): string {
  * positional value (both MediaWiki behaviours).
  */
 export function effectiveParams(template: Template): HashMap.HashMap<string, Param> {
-  const [, entries] = Arr.mapAccum(template.params, 0, (positional, p) => {
-    return Option.match(paramName(p), {
-      onNone: () => [positional + 1, [String(positional + 1), p] as const] as const,
-      onSome: (name) => [positional, [name, p] as const] as const,
+  const [, entries] = Array.mapAccum(template.params, 0, (positional, param) => {
+    return Option.match(paramName(param), {
+      onNone: () => [positional + 1, [globalThis.String(positional + 1), param] as const] as const,
+      onSome: (name) => [positional, [name, param] as const] as const,
     });
   });
   return HashMap.fromIterable(entries);
@@ -149,7 +150,7 @@ export function effectiveParams(template: Template): HashMap.HashMap<string, Par
  * an explicit `1=` overrides the first positional value.
  */
 export function templateParams(template: Template): HashMap.HashMap<string, string> {
-  return HashMap.map(effectiveParams(template), (p) => paramValue(p));
+  return HashMap.map(effectiveParams(template), (effectiveParam) => paramValue(effectiveParam));
 }
 
 /**
@@ -157,7 +158,7 @@ export function templateParams(template: Template): HashMap.HashMap<string, stri
  * Returns `None` when absent.
  */
 export function getParam(template: Template, key: string | number): Option.Option<string> {
-  return HashMap.get(templateParams(template), String(key));
+  return HashMap.get(templateParams(template), globalThis.String(key));
 }
 
 // ── strip to plain text ───────────────────────────────────────────────
@@ -205,7 +206,7 @@ function decodeEntity(raw: string): string {
   }
   const [, hex, dec] = numeric;
   const code = hex === undefined ? Number.parseInt(dec ?? "", 10) : Number.parseInt(hex, 16);
-  return isRenderableCodePoint(code) ? String.fromCodePoint(code) : raw;
+  return isRenderableCodePoint(code) ? globalThis.String.fromCodePoint(code) : raw;
 }
 
 /**
@@ -382,7 +383,7 @@ function makeStripper(
   const stripNodes = (nodes: readonly Node[]): string => nodes.map(stripNode).join("");
   const strip: Strip = (input) => {
     if (isNodeArray(input)) return stripNodes(input);
-    return P.isTagged(input, "Document") ? stripNodes(input.children) : stripNode(input);
+    return Predicate.isTagged(input, "Document") ? stripNodes(input.children) : stripNode(input);
   };
   const stripNode: (node: Node) => string = Match.type<Node>().pipe(
     Match.tagsExhaustive({
@@ -395,7 +396,7 @@ function makeStripper(
       Argument: () => "",
       Wikilink: (node) => {
         if (isHiddenLink(serializeNodes(node.target), hidden)) return "";
-        return Arr.match(node.segments, {
+        return Array.match(node.segments, {
           onEmpty: () => stripNodes(node.target).replace(/^(\s*):/, "$1"),
           onNonEmpty: (segments) => segments.map(stripNodes).join("|"),
         });
@@ -410,11 +411,13 @@ function makeStripper(
           : "";
       },
       Table: (node) => {
-        const caption = node.captions.map((c) => stripNodes(c.content)).join(" ");
+        const caption = node.captions
+          .map((tableCaption) => stripNodes(tableCaption.content))
+          .join(" ");
         const body = node.rows
-          .map((r) => r.cells.map((c) => stripNodes(c.content)).join(" "))
+          .map((row) => row.cells.map((cell) => stripNodes(cell.content)).join(" "))
           .join("\n");
-        return Str.isNonEmpty(caption) ? `${caption}\n${body}` : body;
+        return String.isNonEmpty(caption) ? `${caption}\n${body}` : body;
       },
     }),
   );
@@ -430,8 +433,8 @@ const stripDefault = makeStripper(() => "", CANONICAL_HIDDEN_PREFIXES);
 /** The renderer context for one template, under the projection `strip`. */
 function renderContext(template: Template, strip: Strip): TemplateRenderContext {
   const param = (key: string | number): Option.Option<string> =>
-    Option.map(HashMap.get(effectiveParams(template), String(key)), (p) =>
-      Option.isNone(p.name) ? strip(p.value) : strip(p.value).trim(),
+    Option.map(HashMap.get(effectiveParams(template), globalThis.String(key)), (part) =>
+      Option.isNone(part.name) ? strip(part.value) : strip(part.value).trim(),
     );
   return { strip, param };
 }
@@ -452,7 +455,7 @@ function hiddenPrefixes(extra?: Iterable<string>): HashSet.HashSet<string> {
  */
 function makeStrip(options: StripToTextOptions): Strip {
   const renderers = HashMap.fromIterable(
-    Arr.map(R.toEntries(options.templates ?? {}), ([name, render]) => [
+    Array.map(Record.toEntries(options.templates ?? {}), ([name, render]) => [
       normaliseTemplateName(name),
       render,
     ]),

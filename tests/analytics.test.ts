@@ -38,7 +38,7 @@ describe("Analytics page views", () => {
         start: day("2023-01-01T00:00:00Z"),
         end: day("2023-01-02T00:00:00Z"),
       }).pipe(provideClient);
-      expect(points.map((p) => [iso(p), p.value])).toEqual([
+      expect(points.map((point) => [iso(point), point.value])).toEqual([
         ["2023-01-01T00:00:00.000Z", 1200],
         ["2023-01-02T00:00:00.000Z", 980],
       ]);
@@ -276,7 +276,7 @@ describe("Analytics edits and editors", () => {
       const points = yield* Analytics.editsPerPage({ ...range, title: "Douglas Adams" }).pipe(
         provideClient,
       );
-      expect(points.map((p) => [iso(p), p.value])).toEqual([
+      expect(points.map((point) => [iso(point), point.value])).toEqual([
         ["2023-01-01T00:00:00.000Z", 12],
         ["2023-02-01T00:00:00.000Z", -3],
       ]);
@@ -309,7 +309,7 @@ describe("Analytics edits and editors", () => {
         ],
         { concurrency: 1 },
       ).pipe(provideClient);
-      expect(values.map((points) => points.map((p) => p.value))).toEqual(
+      expect(values.map((points) => points.map((point) => point.value))).toEqual(
         values.map(() => [12, -3]),
       );
       expect(urls.map(path)).toEqual([
@@ -418,9 +418,9 @@ describe("Analytics.uniqueDevices", () => {
         start: day("2023-01-01T00:00:00Z"),
         end: day("2023-01-01T00:00:00Z"),
       }).pipe(provideClient);
-      expect(points.map((p) => [iso(p), p.devices, p.underestimate, p.offset])).toEqual([
-        ["2023-01-01T00:00:00.000Z", 1500, 1000, 500],
-      ]);
+      expect(
+        points.map((point) => [iso(point), point.devices, point.underestimate, point.offset]),
+      ).toEqual([["2023-01-01T00:00:00.000Z", 1500, 1000, 500]]);
       expect(path(urls[0] ?? "")).toBe(
         "/api/rest_v1/metrics/unique-devices/en.wikipedia/mobile-site/daily/20230101/20230101",
       );

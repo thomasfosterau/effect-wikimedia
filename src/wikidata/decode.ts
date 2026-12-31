@@ -1,8 +1,8 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import {
   ItemId,
@@ -60,7 +60,7 @@ const NO_FIELDS: Schema.JsonObject = {};
 
 /** Whether a JSON value is an object (not an array or `null`). */
 export const isJsonObject = (value?: Schema.Json): value is Schema.JsonObject =>
-  P.isObject(value) && !Array.isArray(value);
+  Predicate.isObject(value) && !globalThis.Array.isArray(value);
 
 /** A JSON value's fields: none unless it is an object. */
 function fieldsOf(value?: Schema.Json): Schema.JsonObject {
@@ -69,7 +69,7 @@ function fieldsOf(value?: Schema.Json): Schema.JsonObject {
 
 /** A JSON value as a string, or `None` when it is not one. */
 export function stringOf(value?: Schema.Json): Option.Option<string> {
-  return P.isString(value) ? Option.some(value) : Option.none();
+  return Predicate.isString(value) ? Option.some(value) : Option.none();
 }
 
 /**
@@ -77,7 +77,7 @@ export function stringOf(value?: Schema.Json): Option.Option<string> {
  * is unvalidated, so a statement list can be a number and an entry `null`.
  */
 function objectsIn(raw?: Schema.Json): readonly Schema.JsonObject[] {
-  return Array.isArray(raw) ? Arr.filter(raw, isJsonObject) : [];
+  return globalThis.Array.isArray(raw) ? Array.filter(raw, isJsonObject) : [];
 }
 
 /**
@@ -89,7 +89,7 @@ function objectsIn(raw?: Schema.Json): readonly Schema.JsonObject[] {
  */
 function entriesOf(raw?: Schema.Json): ReadonlyArray<readonly [string, Schema.Json]> {
   if (!isJsonObject(raw)) return [];
-  return Arr.filter(R.toEntries(raw), ([key]) => key !== "__proto__");
+  return Array.filter(Record.toEntries(raw), ([key]) => key !== "__proto__");
 }
 
 /** What {@link normaliseDataValue} dispatches on: the datavalue's own `type`, plus its payload. */
@@ -222,18 +222,18 @@ export function normaliseSnak(raw: Schema.JsonObject): Option.Option<Snak> {
 }
 
 /**
- * Keeps, in order, the first `max` items that `f` maps to a `Some`, unwrapped.
- * `f` is not called once `max` are kept, so a hostile list costs one
+ * Keeps, in order, the first `max` items that `transform` maps to a `Some`, unwrapped.
+ * `transform` is not called once `max` are kept, so a hostile list costs one
  * comparison per surplus entry.
  */
 export function keepUsable<A, B>(
   items: Iterable<A>,
   max: number,
-  f: (item: A) => Option.Option<B>,
+  transform: (item: A) => Option.Option<B>,
 ): B[] {
-  return Arr.reduce(items, Arr.empty<B>(), (kept, item) => {
+  return Array.reduce(items, Array.empty<B>(), (kept, item) => {
     if (kept.length < max) {
-      const usable = f(item);
+      const usable = transform(item);
       if (Option.isSome(usable)) kept.push(usable.value);
     }
     return kept;
@@ -242,23 +242,23 @@ export function keepUsable<A, B>(
 
 /**
  * Builds a record from the entries of `raw` (see `entriesOf`: none unless it
- * is an object, and never a `__proto__` key) that `f` maps to a `Some`
- * `[key, value]`, keeping at most `max` of them, in order; `f` is not called
+ * is an object, and never a `__proto__` key) that `transform` maps to a `Some`
+ * `[key, value]`, keeping at most `max` of them, in order; `transform` is not called
  * once `max` are kept. The record is built with `R.fromEntries`, so every
  * key is an own property.
  */
 function keepUsableEntries<B>(
   max: number,
-  f: (key: string, value: Schema.Json) => Option.Option<readonly [string, B]>,
+  transform: (key: string, value: Schema.Json) => Option.Option<readonly [string, B]>,
   raw?: Schema.Json,
 ) {
   const kept: (readonly [string, B])[] = [];
-  Arr.forEach(entriesOf(raw), ([key, value]) => {
+  Array.forEach(entriesOf(raw), ([key, value]) => {
     if (kept.length >= max) return;
-    const entry = f(key, value);
+    const entry = transform(key, value);
     if (Option.isSome(entry)) kept.push(entry.value);
   });
-  return R.fromEntries(kept);
+  return Record.fromEntries(kept);
 }
 
 /** Normalises a `{ property: snak[] }` block (qualifiers / reference snaks), dropping unusable snaks. */
@@ -268,7 +268,7 @@ function normaliseSnakList(raw?: Schema.Json): Record<string, readonly Snak[]> {
     (property, snaks) =>
       Option.flatMap(parsePropertyId(property), (validProperty) => {
         const list = keepUsable(objectsIn(snaks), MAX_LIST_ENTRIES, normaliseSnak);
-        return Arr.isReadonlyArrayNonEmpty(list)
+        return Array.isReadonlyArrayNonEmpty(list)
           ? Option.some([validProperty, list] as const)
           : Option.none();
       }),
@@ -315,7 +315,7 @@ function normaliseAliases(raw?: Schema.Json): Record<string, readonly string[]> 
       const values = keepUsable(objectsIn(terms), MAX_LIST_ENTRIES, (term) =>
         sanitiseText(term["value"]),
       );
-      return Arr.isReadonlyArrayNonEmpty(values)
+      return Array.isReadonlyArrayNonEmpty(values)
         ? Option.some([language, values] as const)
         : Option.none();
     },
@@ -325,8 +325,10 @@ function normaliseAliases(raw?: Schema.Json): Record<string, readonly string[]> 
 
 /** Keeps the first {@link MAX_LIST_ENTRIES} badges that are valid item ids. */
 function normaliseBadges(raw?: Schema.Json): ItemId[] {
-  return keepUsable(Array.isArray(raw) ? raw : [], MAX_LIST_ENTRIES, (badge: Schema.Json) =>
-    Option.flatMap(stringOf(badge), parseItemId),
+  return keepUsable(
+    globalThis.Array.isArray(raw) ? raw : [],
+    MAX_LIST_ENTRIES,
+    (badge: Schema.Json) => Option.flatMap(stringOf(badge), parseItemId),
   );
 }
 
@@ -435,7 +437,7 @@ function normaliseForm(lexeme: LexemeId, raw: Schema.JsonObject): Option.Option<
       id,
       representations: normaliseTermMap(raw["representations"]),
       grammaticalFeatures: keepUsable(
-        Array.isArray(raw["grammaticalFeatures"]) ? raw["grammaticalFeatures"] : [],
+        globalThis.Array.isArray(raw["grammaticalFeatures"]) ? raw["grammaticalFeatures"] : [],
         MAX_LIST_ENTRIES,
         itemIdOf,
       ),

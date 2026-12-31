@@ -10,12 +10,12 @@
  * @module wikitext/infobox
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as HashMap from "effect/HashMap";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as Str from "effect/String";
+import * as Predicate from "effect/Predicate";
+import * as String from "effect/String";
 import type { Node, Param, Template, Text } from "./ast.ts";
 import {
   effectiveParams,
@@ -102,11 +102,11 @@ function narrow(node: Text, start: number, end: number): Option.Option<Node> {
   });
 }
 
-const isText = (node: Node): node is Text => P.isTagged(node, "Text");
+const isText = (node: Node): node is Text => Predicate.isTagged(node, "Text");
 
 /** Drops the whitespace at the start of `nodes`, through whitespace-only text nodes. */
 function trimStart(nodes: readonly Node[]): readonly Node[] {
-  const first = Arr.findFirstIndex(
+  const first = Array.findFirstIndex(
     nodes,
     (node) => !isText(node) || leadingWhitespace(node.text) < node.text.length,
   );
@@ -123,7 +123,7 @@ function trimStart(nodes: readonly Node[]): readonly Node[] {
 
 /** Drops the whitespace at the end of `nodes`, through whitespace-only text nodes. */
 function trimEnd(nodes: readonly Node[]): readonly Node[] {
-  const last = Arr.findLastIndex(
+  const last = Array.findLastIndex(
     nodes,
     (node) => !isText(node) || trailingWhitespace(node.text) < node.text.length,
   );
@@ -159,10 +159,10 @@ function infoboxSuffix(name: string): Option.Option<string> {
  */
 export function infoboxes(input: Fragment, options?: InfoboxesOptions): readonly Infobox[] {
   const extra = HashSet.fromIterable(
-    Arr.map(Arr.fromIterable(options?.names ?? []), normaliseTemplateName),
+    Array.map(Array.fromIterable(options?.names ?? []), normaliseTemplateName),
   );
-  return Arr.getSomes(
-    Arr.map(findTemplates(input), (template) => {
+  return Array.getSomes(
+    Array.map(findTemplates(input), (template) => {
       const name = normaliseTemplateName(templateName(template));
       const suffix = infoboxSuffix(name);
       if (Option.isNone(suffix) && !HashSet.has(extra, name)) return Option.none();
@@ -173,7 +173,7 @@ export function infoboxes(input: Fragment, options?: InfoboxesOptions): readonly
       return Option.some({
         template,
         name,
-        type: Option.filter(suffix, Str.isNonEmpty),
+        type: Option.filter(suffix, String.isNonEmpty),
         fields,
       });
     }),

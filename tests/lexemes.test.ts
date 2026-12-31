@@ -12,8 +12,8 @@ import { assertInstanceOf } from "@effect/vitest/utils";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { describe, expect } from "vite-plus/test";
@@ -31,7 +31,7 @@ const decoded = (raw: Schema.Json): Wikidata.WikidataLexeme =>
 /** The entity id a statement's main snak points at, or fails the test. */
 const pointsAt = (statement?: Wikidata.Statement): string => {
   const snak = statement?.mainsnak;
-  if (!P.isTagged(snak, "value") || !P.isTagged(snak.value, "wikibase-entityid"))
+  if (!Predicate.isTagged(snak, "value") || !Predicate.isTagged(snak.value, "wikibase-entityid"))
     return expect.unreachable("expected an entity-valued statement");
   return snak.value.id;
 };
@@ -65,6 +65,7 @@ layer(NodeServices.layer)("Wikidata lexeme L7 (recorded)", (it) => {
   const loadLexeme = Effect.fn("loadLexeme")(function* () {
     const fixture = yield* readFixtureJson("wikidata-l7.json");
     const entities = yield* Schema.decodeUnknownEffect(Wikidata.WbGetEntitiesResponse)(fixture);
+
     return expectDefined(Wikidata.normaliseLexemes(entities).L7, "L7");
   });
 
@@ -157,7 +158,7 @@ describe("Wikidata.getLexemes", () => {
       const lexemes = yield* Wikidata.getLexemes("www.wikidata.org", ["l7", "L7", "L9"]).pipe(
         provideClient,
       );
-      expect(R.keys(lexemes)).toEqual(["L7"]);
+      expect(Record.keys(lexemes)).toEqual(["L7"]);
       const url = new URL(expectDefined(urls[0], "request"));
       expect(urls).toHaveLength(1);
       expect(url.searchParams.get("ids")).toBe("L7|L9");
@@ -170,7 +171,7 @@ describe("Wikidata.getLexemes", () => {
 describe("Dumps lexeme lines", () => {
   it("decodes a lexeme line and reports a non-lexeme line", () => {
     const hit = lineRecord(`${toJson({ id: "L7", lemmas: { en: { value: "cat" } } })},`, 2);
-    expect(P.isTagged(hit, "lexeme") && hit.lexeme.lemmas).toEqual({ en: "cat" });
+    expect(Predicate.isTagged(hit, "lexeme") && hit.lexeme.lemmas).toEqual({ en: "cat" });
     const miss = lineRecord(toJson({ id: "Q1" }), 3);
     expect(miss).toMatchObject({ _tag: "error", reason: "dumps/not-an-entity", line: 3 });
     expect(Dumps.decodeLexemeLine("[", 1)).toEqual(Option.none());

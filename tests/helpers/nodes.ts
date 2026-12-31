@@ -6,8 +6,8 @@
  * @module tests/helpers/nodes
  */
 
-import * as P from "effect/Predicate";
-import * as Arr from "effect/Array";
+import * as Predicate from "effect/Predicate";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import { expect } from "vite-plus/test";
 import type { Node } from "../../src/wikitext/index.ts";
@@ -19,11 +19,11 @@ export type NodeOf<T extends Node["_tag"]> = Extract<Node, { readonly _tag: T }>
 export const isNode =
   <T extends Node["_tag"]>(tag: T) =>
   (node: Node): node is NodeOf<T> =>
-    P.isTagged(node, tag);
+    Predicate.isTagged(node, tag);
 
 /** The first node in `nodes` tagged `tag`, failing the test when there is none. */
 export const firstNode = <T extends Node["_tag"]>(nodes: readonly Node[], tag: T): NodeOf<T> =>
-  Option.match(Arr.findFirst(nodes, isNode(tag)), {
+  Option.match(Array.findFirst(nodes, isNode(tag)), {
     onNone: () => expect.unreachable(`no ${tag} node`),
     onSome: (node) => node,
   });

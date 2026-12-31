@@ -5,7 +5,7 @@
  * @module tests/sentences
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { layer } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -24,15 +24,15 @@ const paragraphsOf = (source: string): readonly Paragraph[] => paragraphs(parse(
 
 /** The one paragraph of a wikitext source. */
 const only = (source: string): Paragraph =>
-  Arr.match(paragraphsOf(source), {
+  Array.match(paragraphsOf(source), {
     onEmpty: () => expect.unreachable("no paragraph"),
     onNonEmpty: (all) => all[0],
   });
 
 /** Every sentence's offsets slice exactly its text out of the paragraph's text. */
 function expectLocated(paragraph: Paragraph, all: readonly Sentence[]): void {
-  Arr.forEach(all, (s) => {
-    expect(paragraph.text.slice(s.start, s.end)).toBe(s.text);
+  Array.forEach(all, (sentence) => {
+    expect(paragraph.text.slice(sentence.start, sentence.end)).toBe(sentence.text);
   });
 }
 
@@ -42,7 +42,7 @@ layer(NodeServices.layer)("sentences", (it) => {
       "'''Douglas Adams''' was an English [[author]].  He wrote ''[[The Hitchhiker's Guide to the Galaxy|Hitchhiker]]''! Was it a radio series? Yes",
     );
     const all = sentences(paragraph, { locale: "en" });
-    expect(Arr.map(all, (s) => s.text)).toEqual([
+    expect(Array.map(all, (sentence) => sentence.text)).toEqual([
       "Douglas Adams was an English author.",
       "He wrote Hitchhiker!",
       "Was it a radio series?",
@@ -54,7 +54,7 @@ layer(NodeServices.layer)("sentences", (it) => {
 
   it("follows the locale's rules: CJK full stops end sentences without a space", () => {
     const paragraph = only("東京は日本の首都です。人口は多い。");
-    expect(Arr.map(sentences(paragraph, { locale: "ja" }), (s) => s.text)).toEqual([
+    expect(Array.map(sentences(paragraph, { locale: "ja" }), (sentence) => sentence.text)).toEqual([
       "東京は日本の首都です。",
       "人口は多い。",
     ]);
@@ -62,7 +62,7 @@ layer(NodeServices.layer)("sentences", (it) => {
 
   it("adds no abbreviation rules of its own: `Mr. Adams` splits", () => {
     const paragraph = only("Mr. Adams arrived. He sat down.");
-    expect(Arr.map(sentences(paragraph, { locale: "en" }), (s) => s.text)).toEqual([
+    expect(Array.map(sentences(paragraph, { locale: "en" }), (sentence) => sentence.text)).toEqual([
       "Mr.",
       "Adams arrived.",
       "He sat down.",
@@ -80,12 +80,12 @@ layer(NodeServices.layer)("sentences", (it) => {
     Effect.gen(function* () {
       const all = paragraphsOf(yield* readFixture("ada-lovelace.txt"));
       expect(all.length).toBeGreaterThan(0);
-      Arr.forEach(all, (paragraph) => {
+      Array.forEach(all, (paragraph) => {
         const split = sentences(paragraph, { locale: "en" });
         expectLocated(paragraph, split);
-        Arr.forEach(split, (s) => expect(s.text).toBe(s.text.trim()));
+        Array.forEach(split, (sentence) => expect(sentence.text).toBe(sentence.text.trim()));
       });
-      const first = Arr.flatMap(all, (paragraph) => sentences(paragraph, { locale: "en" }));
+      const first = Array.flatMap(all, (paragraph) => sentences(paragraph, { locale: "en" }));
       expect(first.length).toBeGreaterThan(all.length);
     }),
   );

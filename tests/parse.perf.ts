@@ -10,7 +10,7 @@
  */
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import { it, layer } from "@effect/vitest";
@@ -31,9 +31,12 @@ const parseTime = (src: string): number => {
  * slows both alike.
  */
 function bestParseTimes(small: string, large: string, runs = 12): readonly [number, number] {
-  Arr.makeBy(3, () => [parse(small), parse(large)]);
-  const pairs = Arr.makeBy(runs, () => [parseTime(small), parseTime(large)] as const);
-  return [Math.min(...Arr.map(pairs, ([a]) => a)), Math.min(...Arr.map(pairs, ([, b]) => b))];
+  Array.makeBy(3, () => [parse(small), parse(large)]);
+  const pairs = Array.makeBy(runs, () => [parseTime(small), parseTime(large)] as const);
+  return [
+    Math.min(...Array.map(pairs, ([amount]) => amount)),
+    Math.min(...Array.map(pairs, ([, bound]) => bound)),
+  ];
 }
 
 /** How much larger the large input is than the small one. */
@@ -52,10 +55,10 @@ const MAX_GROWTH = 28;
  * when the larger took more than {@link MAX_GROWTH} times as long. Both
  * inputs must also round-trip.
  */
-const expectLinear = (name: string, generate: (n: number) => string, n: number) =>
+const expectLinear = (name: string, generate: (n: number) => string, count: number) =>
   Effect.gen(function* () {
-    const small = generate(Math.round((4 * n) / SCALE));
-    const large = generate(4 * n);
+    const small = generate(Math.round((4 * count) / SCALE));
+    const large = generate(4 * count);
     const [smallTime, largeTime] = bestParseTimes(small, large);
     const ratio = largeTime / smallTime;
     yield* Console.log(
@@ -70,7 +73,7 @@ layer(NodeServices.layer)("performance floor", (it) => {
   it.effect("parses a large article in linear time", () =>
     Effect.gen(function* () {
       const ada = yield* readFixture("ada-lovelace.txt");
-      yield* expectLinear("a large article", (n) => `${ada}\n`.repeat(n), 60);
+      yield* expectLinear("a large article", (count) => `${ada}\n`.repeat(count), 60);
     }),
   );
 });
@@ -90,32 +93,36 @@ describe("performance floor: wikitables", () => {
     ' || {{Infobox\n|a=b\n}}\n! scope="row" | {{abbr|A|B}} !! [[a|b]] <!-- c -->\n';
   // Long closing runs: matching must consume a run of `}` or `]` in one pass,
   // not rescan the rest of the run after each 2- or 3-character match.
-  Arr.forEach(
+  Array.forEach(
     [
-      ["a table of templates and citations", (n: number) => `{|\n${row.repeat(n)}|}\n`, 250],
+      [
+        "a table of templates and citations",
+        (count: number) => `{|\n${row.repeat(count)}|}\n`,
+        250,
+      ],
       [
         "a table with an unclosed {{ in every row",
-        (n: number) => `{|\n${"|-\n| {{stray a || b\n| c\n".repeat(n)}|}\n`,
+        (count: number) => `{|\n${"|-\n| {{stray a || b\n| c\n".repeat(count)}|}\n`,
         2000,
       ],
       [
         "a cell holding one long run of { then of }",
-        (n: number) => tableCell(`${"{".repeat(n)}${"}".repeat(n)}`),
+        (count: number) => tableCell(`${"{".repeat(count)}${"}".repeat(count)}`),
         40_000,
       ],
       [
         "a cell holding one long run of [[ then of ]]",
-        (n: number) => tableCell(`${"[[".repeat(n)}${"]]".repeat(n)}`),
+        (count: number) => tableCell(`${"[[".repeat(count)}${"]]".repeat(count)}`),
         20_000,
       ],
       [
         "a cell holding [[{{ runs closed only by }}",
-        (n: number) => tableCell(`${"[[{{".repeat(n)}${"}}".repeat(n)}`),
+        (count: number) => tableCell(`${"[[{{".repeat(count)}${"}}".repeat(count)}`),
         10_000,
       ],
     ] as const,
-    ([name, generate, n]) =>
-      it.effect(`parses ${name} in linear time`, () => expectLinear(name, generate, n)),
+    ([name, generate, count]) =>
+      it.effect(`parses ${name} in linear time`, () => expectLinear(name, generate, count)),
   );
 });
 
@@ -130,25 +137,25 @@ const repeatedCellRows = (cell: string, rows: number): string =>
 // close fails at once. Before the fix these took 0.4 s to 14 s each; with
 // it, a few tens of ms at most.
 describe("performance floor: unclosed openers", () => {
-  Arr.forEach(
+  Array.forEach(
     [
       [
         "a table with an unclosed <!-- in every row",
-        (n: number) => repeatedCellRows("<!-- x", n),
+        (count: number) => repeatedCellRows("<!-- x", count),
         8000,
       ],
       [
         "a table with an unclosed <ref> in every row",
-        (n: number) => repeatedCellRows("<ref>x", n),
+        (count: number) => repeatedCellRows("<ref>x", count),
         12_000,
       ],
-      ["a page of unclosed <ref> lines", (n: number) => "<ref>x\n".repeat(n), 20_000],
-      ["a page of unclosed {| lines", (n: number) => "{|\n".repeat(n), 13_334],
-      ["a page of unclosed {| and {{ lines", (n: number) => "{|\n| {{\n".repeat(n), 5000],
-      ["a page of unclosed [[ lines", (n: number) => "[[\n".repeat(n), 13_334],
+      ["a page of unclosed <ref> lines", (count: number) => "<ref>x\n".repeat(count), 20_000],
+      ["a page of unclosed {| lines", (count: number) => "{|\n".repeat(count), 13_334],
+      ["a page of unclosed {| and {{ lines", (count: number) => "{|\n| {{\n".repeat(count), 5000],
+      ["a page of unclosed [[ lines", (count: number) => "[[\n".repeat(count), 13_334],
     ] as const,
-    ([name, generate, n]) =>
-      it.effect(`parses ${name} in linear time`, () => expectLinear(name, generate, n)),
+    ([name, generate, count]) =>
+      it.effect(`parses ${name} in linear time`, () => expectLinear(name, generate, count)),
   );
 });
 
@@ -159,19 +166,27 @@ describe("performance floor: unclosed openers", () => {
 // these took 0.5 s to 8 s each on a developer machine (the last over a
 // minute on a loaded one); with it, a few ms each.
 describe("performance floor: openers closed only at the page end", () => {
-  Arr.forEach(
+  Array.forEach(
     [
-      ["a page of {| lines closed by one |}", (n: number) => `${"{|\n".repeat(n)}|}\n`, 8000],
-      ["a page of {{ lines closed by one }}", (n: number) => `${"{{\n".repeat(n)}}}`, 4000],
-      ["a page of {{{ lines closed by one }}}", (n: number) => `${"{{{\n".repeat(n)}}}}`, 4000],
-      ["a page of [[ lines closed by one ]]", (n: number) => `${"[[\n".repeat(n)}]]`, 4000],
+      [
+        "a page of {| lines closed by one |}",
+        (count: number) => `${"{|\n".repeat(count)}|}\n`,
+        8000,
+      ],
+      ["a page of {{ lines closed by one }}", (count: number) => `${"{{\n".repeat(count)}}}`, 4000],
+      [
+        "a page of {{{ lines closed by one }}}",
+        (count: number) => `${"{{{\n".repeat(count)}}}}`,
+        4000,
+      ],
+      ["a page of [[ lines closed by one ]]", (count: number) => `${"[[\n".repeat(count)}]]`, 4000],
       [
         "a page of {| and {{ lines closed at its end",
-        (n: number) => `${"{|\n| {{\n".repeat(n)}|}\n}}`,
+        (count: number) => `${"{|\n| {{\n".repeat(count)}|}\n}}`,
         2000,
       ],
     ] as const,
-    ([name, generate, n]) =>
-      it.effect(`parses ${name} in linear time`, () => expectLinear(name, generate, n)),
+    ([name, generate, count]) =>
+      it.effect(`parses ${name} in linear time`, () => expectLinear(name, generate, count)),
   );
 });

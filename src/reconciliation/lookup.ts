@@ -33,7 +33,7 @@
 import * as Action from "../action/index.ts";
 import * as Core from "../core/index.ts";
 import * as Wikidata from "../wikidata/index.ts";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Cache from "effect/Cache";
 import type * as Duration from "effect/Duration";
 import * as Exit from "effect/Exit";
@@ -45,7 +45,7 @@ import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import {
@@ -309,7 +309,7 @@ function requireArticle(
 /** The superclasses an item's preferred and normal `subclass of` (P279) statements name; none for an absent item. */
 function superclassesOf(item: Option.Option<Wikidata.WikidataItem>): readonly string[] {
   return Option.match(item, {
-    onNone: () => Arr.empty<string>(),
+    onNone: () => Array.empty<string>(),
     onSome: (found) => itemValues(found, "P279"),
   });
 }
@@ -386,6 +386,7 @@ export const makeClassHierarchyCache = Effect.fnUntraced(function* (
       timeToLive: (exit) => (Exit.isSuccess(exit) ? timeToLive : 0),
     },
   );
+
   return ClassHierarchyCache.of({ superclasses: (qid) => Cache.get(cache, qid) });
 });
 
@@ -438,18 +439,19 @@ const makeWikidataLookup = Effect.fnUntraced(function* () {
         limit: MAX_CANDIDATES,
       }),
     );
-    const candidates = Arr.flatMap(hits, hitToCandidate);
-    if (Arr.isReadonlyArrayEmpty(candidates)) return candidates;
+    const candidates = Array.flatMap(hits, hitToCandidate);
+    if (Array.isReadonlyArrayEmpty(candidates)) return candidates;
     // One batched claims fetch fills each candidate's `instanceOf`.
     const entities = yield* run(
       Wikidata.getEntities(
         WIKIDATA_HOST,
-        Arr.dedupe(Arr.map(candidates, (candidate) => candidate.qid)),
+        Array.dedupe(Array.map(candidates, (candidate) => candidate.qid)),
         { props: ["claims"] },
       ),
     );
-    return Arr.map(candidates, (candidate) =>
-      withInstanceOf(candidate, R.get(entities, candidate.qid)),
+
+    return Array.map(candidates, (candidate) =>
+      withInstanceOf(candidate, Record.get(entities, candidate.qid)),
     );
   });
 
@@ -477,7 +479,7 @@ const makeWikidataLookup = Effect.fnUntraced(function* () {
       }),
     );
     const qids = dedupedQids(hits);
-    if (Arr.isReadonlyArrayEmpty(qids)) return Arr.empty<WikidataCandidate>();
+    if (Array.isReadonlyArrayEmpty(qids)) return Array.empty<WikidataCandidate>();
 
     // One batched enrichment call resolves label / description / P31 for
     // every matched QID. The ids are all validated `Q<digits>`.
@@ -487,9 +489,12 @@ const makeWikidataLookup = Effect.fnUntraced(function* () {
         props: ENTITY_PROPS,
       }),
     );
-    return Arr.getSomes(
-      Arr.map(qids, (qid) =>
-        Option.map(R.get(entities, qid), (item) => itemToCandidate(item, qid, DEFAULT_LANGUAGE)),
+
+    return Array.getSomes(
+      Array.map(qids, (qid) =>
+        Option.map(Record.get(entities, qid), (item) =>
+          itemToCandidate(item, qid, DEFAULT_LANGUAGE),
+        ),
       ),
     );
   });
@@ -529,6 +534,7 @@ const makeWikidataLookup = Effect.fnUntraced(function* () {
       () => new InvalidQuery({ kind: "language", value: requested }),
     );
     const item = yield* fetchItem(validated, ENRICH_PROPS, [language]);
+
     return Option.map(item, (found) => normaliseFacts(found, validated, language));
   });
 
@@ -547,7 +553,8 @@ const makeWikidataLookup = Effect.fnUntraced(function* () {
       { concurrency: 1 },
     );
     const item = yield* fetchItem(validated, ["claims"]);
-    return Option.map(item, (found) => statementFacts(found, Arr.dedupe(propertyIds)));
+
+    return Option.map(item, (found) => statementFacts(found, Array.dedupe(propertyIds)));
   });
 
   const classify = Effect.fn("WikidataLookup.classify")(function* (
@@ -556,19 +563,19 @@ const makeWikidataLookup = Effect.fnUntraced(function* () {
     options?: ClassifyOptions,
   ) {
     const validated = yield* requireQid(qid);
-    const targets = Arr.dedupe(yield* Effect.forEach(classes, requireQid, { concurrency: 1 }));
-    if (Arr.isReadonlyArrayEmpty(targets)) return Arr.empty<ClassMatch>();
+    const targets = Array.dedupe(yield* Effect.forEach(classes, requireQid, { concurrency: 1 }));
+    if (Array.isReadonlyArrayEmpty(targets)) return Array.empty<ClassMatch>();
     const maxDepth = Math.min(
       Math.max(Math.trunc(options?.maxDepth ?? DEFAULT_CLASS_DEPTH), 0),
       MAX_CLASS_DEPTH,
     );
     const root = yield* fetchItem(validated, ["claims"]);
     const direct = Option.match(root, {
-      onNone: () => Arr.empty<string>(),
+      onNone: () => Array.empty<string>(),
       onSome: (item) => itemValues(item, "P31"),
     });
     const wanted = HashSet.fromIterable(targets);
-    const firstLevel = Arr.take(direct, MAX_CLASSES_PER_LEVEL);
+    const firstLevel = Array.take(direct, MAX_CLASSES_PER_LEVEL);
 
     /** Records the wanted classes in `frontier`, then follows P279 a level up until done. */
     const walk = (
@@ -577,11 +584,11 @@ const makeWikidataLookup = Effect.fnUntraced(function* () {
       depth: number,
       found: HashMap.HashMap<string, number>,
     ): Effect.Effect<HashMap.HashMap<string, number>, LookupFailed> => {
-      const matched = Arr.reduce(frontier, found, (acc, cls) =>
+      const matched = Array.reduce(frontier, found, (acc, cls) =>
         HashSet.has(wanted, cls) && !HashMap.has(acc, cls) ? HashMap.set(acc, cls, depth) : acc,
       );
       if (
-        Arr.isReadonlyArrayEmpty(frontier) ||
+        Array.isReadonlyArrayEmpty(frontier) ||
         HashMap.size(matched) === targets.length ||
         depth >= maxDepth
       ) {
@@ -592,8 +599,8 @@ const makeWikidataLookup = Effect.fnUntraced(function* () {
       return Effect.flatMap(
         Effect.forEach(frontier, superclasses, { concurrency: "unbounded" }),
         (level) => {
-          const next = Arr.take(
-            Arr.filter(Arr.dedupe(Arr.flatten(level)), (cls) => !HashSet.has(visited, cls)),
+          const next = Array.take(
+            Array.filter(Array.dedupe(Array.flatten(level)), (cls) => !HashSet.has(visited, cls)),
             MAX_CLASSES_PER_LEVEL,
           );
           return walk(next, HashSet.union(visited, HashSet.fromIterable(next)), depth + 1, matched);
@@ -607,8 +614,9 @@ const makeWikidataLookup = Effect.fnUntraced(function* () {
       0,
       HashMap.empty<string, number>(),
     );
-    return Arr.sort(
-      Arr.filterMap(targets, (cls) =>
+
+    return Array.sort(
+      Array.filterMap(targets, (cls) =>
         Option.match(HashMap.get(found, cls), {
           onNone: () => Result.failVoid,
           onSome: (depth) => Result.succeed<ClassMatch>({ qid: cls, depth }),
@@ -624,6 +632,7 @@ const makeWikidataLookup = Effect.fnUntraced(function* () {
   ) {
     const reference = yield* requireArticle(article, options);
     const link = yield* run(Action.getWikibaseItem(reference.host, reference.title));
+
     return Option.map(link, (found): ArticleItem => ({
       qid: found.itemId,
       host: reference.host,

@@ -1,4 +1,4 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -57,11 +57,11 @@ function redirectAlias(value?: string): Option.Option<string> {
  */
 export function normaliseRedirectAliases(response: MagicWordsResponse): readonly string[] {
   const redirect = (response.query?.magicwords ?? []).filter((word) => word.name === "redirect");
-  return Arr.take(
-    Arr.dedupe(
-      Arr.getSomes(
-        Arr.map(
-          Arr.flatMap(redirect, (word) => word.aliases ?? []),
+  return Array.take(
+    Array.dedupe(
+      Array.getSomes(
+        Array.map(
+          Array.flatMap(redirect, (word) => word.aliases ?? []),
           redirectAlias,
         ),
       ),
@@ -103,5 +103,6 @@ export const getRedirectAliases = Effect.fn("Action.getRedirectAliases")(functio
     MagicWordsResponse,
     retry,
   );
+
   return normaliseRedirectAliases(response);
 });

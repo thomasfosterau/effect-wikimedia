@@ -9,12 +9,12 @@
  */
 
 import * as Struct from "effect/Struct";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import { describe, expect, it } from "vite-plus/test";
 import {
   EXTERNAL_ID_AUTHORITIES,
@@ -227,11 +227,11 @@ describe("EXTERNAL_ID_AUTHORITIES", () => {
     "../119008064",
   ];
 
-  it.each(R.toEntries(EXTERNAL_ID_AUTHORITIES))(
+  it.each(Record.toEntries(EXTERNAL_ID_AUTHORITIES))(
     "%s refuses every relative-path value",
     (_property, scheme) => {
-      expect(Arr.map(relativePathValues, scheme.iri)).toEqual(
-        Arr.map(relativePathValues, () => Option.none()),
+      expect(Array.map(relativePathValues, scheme.iri)).toEqual(
+        Array.map(relativePathValues, () => Option.none()),
       );
     },
   );
@@ -256,7 +256,7 @@ describe("EXTERNAL_ID_AUTHORITIES", () => {
   });
 
   it("keeps every built IRI inside the authority's identifier path", () => {
-    const valid = R.fromEntries([
+    const valid = Record.fromEntries([
       ["P214", "113230702"],
       ["P213", "0000 0001 2103 2683"],
       ["P496", "0000-0002-1825-0097"],
@@ -264,21 +264,23 @@ describe("EXTERNAL_ID_AUTHORITIES", () => {
       ["P227", "4015701-7"],
       ["P268", "119008064"],
     ]);
-    expect(R.keys(valid)).toEqual(R.keys(EXTERNAL_ID_AUTHORITIES));
-    Arr.forEach(R.toEntries(EXTERNAL_ID_AUTHORITIES), ([property, scheme]) => {
+    expect(Record.keys(valid)).toEqual(Record.keys(EXTERNAL_ID_AUTHORITIES));
+    Array.forEach(Record.toEntries(EXTERNAL_ID_AUTHORITIES), ([property, scheme]) => {
       const iri = Option.getOrNull(scheme.iri(valid[property] ?? ""));
-      expect(iri, property).toEqual(expect.any(String));
+      expect(iri, property).toEqual(expect.any(globalThis.String));
       // Resolving the IRI must not move it: no dot segment, no extra `/`.
       expect(new URL(iri ?? "").href, property).toBe(iri);
     });
   });
 
   it("names every curated property with its authority", () => {
-    expect(R.keys(EXTERNAL_ID_AUTHORITIES)).toEqual(
+    expect(Record.keys(EXTERNAL_ID_AUTHORITIES)).toEqual(
       expect.arrayContaining(["P214", "P213", "P496", "P244", "P227", "P268"]),
     );
     expect(
-      Arr.every(R.values(EXTERNAL_ID_AUTHORITIES), ({ authority }) => Str.isNonEmpty(authority)),
+      Array.every(Record.values(EXTERNAL_ID_AUTHORITIES), ({ authority }) =>
+        String.isNonEmpty(authority),
+      ),
     ).toBe(true);
   });
 });
@@ -372,10 +374,12 @@ describe("normaliseCommonsImage", () => {
 
 /** The tag of the first `P569` main snak value in `item`, or None when there is none. */
 const mainValue = (item: Option.Option<Wikidata.WikidataItem>) =>
-  Option.flatMap(item, (i) =>
-    Option.fromNullishOr(i.claims["P569"]?.[0]?.mainsnak).pipe(
+  Option.flatMap(item, (wikidataItem) =>
+    Option.fromNullishOr(wikidataItem.claims["P569"]?.[0]?.mainsnak).pipe(
       Option.flatMap((snak) =>
-        P.isTagged(snak, "value") ? Option.some(Struct.get(snak.value, "_tag")) : Option.none(),
+        Predicate.isTagged(snak, "value")
+          ? Option.some(Struct.get(snak.value, "_tag"))
+          : Option.none(),
       ),
     ),
   );
@@ -453,7 +457,7 @@ describe("parseArticleReference", () => {
 describe("normaliseLanguageCode", () => {
   it("accepts and lower-cases Wikimedia language codes", () => {
     expect(
-      Arr.map(["en", " pt-BR ", "zh-hant", "be-tarask"], (code) =>
+      Array.map(["en", " pt-BR ", "zh-hant", "be-tarask"], (code) =>
         Option.getOrNull(Reconciliation.normaliseLanguageCode(code)),
       ),
     ).toEqual(["en", "pt-br", "zh-hant", "be-tarask"]);
@@ -461,7 +465,7 @@ describe("normaliseLanguageCode", () => {
 
   it("rejects anything that could add a second language or clause", () => {
     expect(
-      Arr.map(["", "e", "en|fr", "en fr", "english"], (code) =>
+      Array.map(["", "e", "en|fr", "en fr", "english"], (code) =>
         Option.getOrNull(Reconciliation.normaliseLanguageCode(code)),
       ),
     ).toEqual([null, null, null, null, null]);

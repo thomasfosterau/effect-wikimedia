@@ -5,9 +5,9 @@
  * @module tests/paragraphs
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { layer } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -24,9 +24,11 @@ import { readFixture } from "./helpers/fixtures.ts";
 
 /** Each paragraph's nodes serialise to exactly its span's source, and every node's span holds its own text. */
 function expectLossless(doc: Document, all: readonly Paragraph[]): void {
-  Arr.forEach(all, (p) => {
-    expect(serializeNodes(p.nodes)).toBe(doc.source.slice(p.span.start, p.span.end));
-    Arr.forEach(p.nodes, (node) =>
+  Array.forEach(all, (paragraph) => {
+    expect(serializeNodes(paragraph.nodes)).toBe(
+      doc.source.slice(paragraph.span.start, paragraph.span.end),
+    );
+    Array.forEach(paragraph.nodes, (node) =>
       expect(doc.source.slice(node.span.start, node.span.end)).toBe(serializeNodes([node])),
     );
   });
@@ -37,7 +39,7 @@ layer(NodeServices.layer)("paragraphs", (it) => {
     const doc = parse("First line\nsecond line.\n\nNext paragraph.\n  \nLast.");
     const all = paragraphs(doc);
     expectLossless(doc, all);
-    expect(all.map((p) => p.text)).toEqual([
+    expect(all.map((paragraph) => paragraph.text)).toEqual([
       "First line\nsecond line.",
       "Next paragraph.",
       "Last.",
@@ -50,7 +52,7 @@ layer(NodeServices.layer)("paragraphs", (it) => {
     );
     const all = paragraphs(doc);
     expectLossless(doc, all);
-    expect(all.map((p) => p.text)).toEqual([
+    expect(all.map((paragraph) => paragraph.text)).toEqual([
       "Intro.",
       "After list.",
       "After rule.",
@@ -63,8 +65,8 @@ layer(NodeServices.layer)("paragraphs", (it) => {
   it("keeps the document's own inline nodes", () => {
     const doc = parse("See [[Berlin]] and {{lang|de|Stadt}}.");
     const [only] = paragraphs(doc);
-    expect(only?.nodes.find(P.isTagged("Wikilink"))).toBe(
-      doc.children.find(P.isTagged("Wikilink")),
+    expect(only?.nodes.find(Predicate.isTagged("Wikilink"))).toBe(
+      doc.children.find(Predicate.isTagged("Wikilink")),
     );
     expect(only?.text).toBe("See Berlin and .");
   });
@@ -72,8 +74,8 @@ layer(NodeServices.layer)("paragraphs", (it) => {
   it.effect("reads a section's own nodes on the corpus fixture", () =>
     Effect.gen(function* () {
       const doc = parse(yield* readFixture("ada-lovelace.txt"));
-      const biography = sections(doc).find((s) =>
-        Option.exists(s.title, (title) => title === "Biography"),
+      const biography = sections(doc).find((section) =>
+        Option.exists(section.title, (title) => title === "Biography"),
       );
       expect(biography).toBeDefined();
       const all = paragraphs(biography?.nodes ?? []);

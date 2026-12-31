@@ -20,10 +20,10 @@ import { it, layer } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assertInstanceOf } from "@effect/vitest/utils";
 import { describe, expect } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import { Dumps } from "../../src/index.ts";
@@ -34,6 +34,7 @@ const fixtureFiles = Effect.fn("fixtureFiles")(function* () {
   const dumpPath = yield* fixturePath("dumps/multistream.xml.bz2");
   const dumpBytes = yield* readFixtureBytes("dumps/multistream.xml.bz2");
   const indexPath = yield* fixturePath("dumps/multistream-index.txt.bz2");
+
   const indexEntryStream = (): Stream.Stream<
     Dumps.MultistreamIndexEntry,
     Dumps.SourceError | Dumps.MultistreamIndexError
@@ -81,6 +82,7 @@ const indexErrorOf = <A, E>(
 ): Effect.Effect<Dumps.MultistreamIndexError, void> =>
   Effect.gen(function* () {
     const error = yield* Effect.flip(Stream.runDrain(stream));
+
     assertInstanceOf(error, Dumps.MultistreamIndexError);
     return error;
   });
@@ -184,7 +186,11 @@ layer(NodeServices.layer)("multistreamIndexRecords", (it) => {
         new TextEncoder().encode("1:2:A\n3:4:B\n"),
         new TextEncoder().encode("5:6:C\nbad\n"),
       ).pipe(Dumps.multistreamIndexRecords);
-      expect((yield* collectUntilIndexError(stream)).map((e) => e.line)).toEqual([1, 2, 3]);
+      expect(
+        (yield* collectUntilIndexError(stream)).map(
+          (multistreamIndexEntry) => multistreamIndexEntry.line,
+        ),
+      ).toEqual([1, 2, 3]);
       expect((yield* indexErrorOf(stream)).line).toBe(4);
     }),
   );
@@ -225,7 +231,7 @@ describe("multistreamRanges", () => {
       const ranges = yield* collect(
         entriesOf(INDEX).pipe(Dumps.multistreamRanges({ fileSize: 120 })),
       );
-      expect(ranges.map((r) => [r.start, Option.getOrNull(r.end)])).toEqual([
+      expect(ranges.map((range) => [range.start, Option.getOrNull(range.end)])).toEqual([
         [10, 40],
         [40, 90],
         [90, 120],
@@ -236,7 +242,7 @@ describe("multistreamRanges", () => {
   it.effect("leaves the last end None for an options object without fileSize", () =>
     Effect.gen(function* () {
       const ranges = yield* collect(entriesOf(INDEX).pipe(Dumps.multistreamRanges({})));
-      expect(ranges.map((r) => Option.getOrNull(r.end))).toEqual([40, 90, null]);
+      expect(ranges.map((range) => Option.getOrNull(range.end))).toEqual([40, 90, null]);
     }),
   );
 
@@ -309,18 +315,28 @@ layer(NodeServices.layer)("a multistream range decoded on its own", (it) => {
           Dumps.multistreamRanges(Option.isSome(fileSize) ? { fileSize: fileSize.value } : {}),
         ),
       );
-      expect(ranges.map((r) => [r.start, Option.getOrNull(r.end)])).toEqual([
+      expect(ranges.map((range) => [range.start, Option.getOrNull(range.end)])).toEqual([
         [236, 533],
         [533, 814],
         [814, lastEnd],
       ]);
       const decoded = yield* Effect.forEach(ranges, pagesInRange, { concurrency: "unbounded" });
-      Arr.forEach(Arr.zip(ranges, decoded), ([range, records]) => {
-        const listed = entries.filter((e) => e.offset === range.start);
-        expect(records.every((r) => P.isTagged(r, "revision"))).toBe(true);
+      Array.forEach(Array.zip(ranges, decoded), ([range, records]) => {
+        const listed = entries.filter(
+          (multistreamIndexEntry) => multistreamIndexEntry.offset === range.start,
+        );
+        expect(records.every((record) => Predicate.isTagged(record, "revision"))).toBe(true);
         expect(
-          records.map((r) => [Option.getOrNull(r.page.id), Option.getOrNull(r.page.title)]),
-        ).toEqual(listed.map((e) => [e.pageId, e.title]));
+          records.map((record) => [
+            Option.getOrNull(record.page.id),
+            Option.getOrNull(record.page.title),
+          ]),
+        ).toEqual(
+          listed.map((multistreamIndexEntry) => [
+            multistreamIndexEntry.pageId,
+            multistreamIndexEntry.title,
+          ]),
+        );
       });
     }),
   );
@@ -353,7 +369,7 @@ layer(NodeServices.layer)("a multistream range decoded on its own", (it) => {
           Dumps.pageRecords,
         ),
       );
-      expect(whole.map((r) => Option.getOrNull(r.page.title))).toEqual([
+      expect(whole.map((result) => Option.getOrNull(result.page.title))).toEqual([
         "Ada Lovelace",
         "AT&T",
         "Category:Writers",
@@ -381,7 +397,7 @@ layer(NodeServices.layer)("fromMultistreamRange", (it) => {
       expect(fromFile).toEqual(
         yield* Effect.forEach(ranges, pagesInRange, { concurrency: "unbounded" }),
       );
-      expect(fromFile.flat().map((r) => Option.getOrNull(r.page.title))).toEqual([
+      expect(fromFile.flat().map((result) => Option.getOrNull(result.page.title))).toEqual([
         "Ada Lovelace",
         "AT&T",
         "Category:Writers",
@@ -396,7 +412,7 @@ layer(NodeServices.layer)("fromMultistreamRange", (it) => {
 
 /** The titles of `records`, null for a page without one. */
 const titles = (records: ReadonlyArray<Dumps.PageRevisionRecord>) =>
-  records.map((r) => Option.getOrNull(r.page.title));
+  records.map((record) => Option.getOrNull(record.page.title));
 
 layer(NodeServices.layer)("random access and iteration over the fixture dump", (it) => {
   it.effect("finds the whole range holding a page by title, then reads just that range", () =>

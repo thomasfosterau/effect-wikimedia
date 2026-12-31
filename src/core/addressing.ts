@@ -1,9 +1,9 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as Str from "effect/String";
+import * as Predicate from "effect/Predicate";
+import * as String from "effect/String";
 import { InvalidRequest } from "./errors.ts";
 
 /**
@@ -68,15 +68,15 @@ const MAX_HOST_LENGTH = 100;
  * to an arbitrary host. Returns `None` for anything else.
  */
 export function normaliseWikimediaHost(raw: string): Option.Option<string> {
-  if (!P.isString(raw)) return Option.none();
+  if (!Predicate.isString(raw)) return Option.none();
   const cleaned = raw.trim().toLowerCase();
-  if (Str.isEmpty(cleaned) || cleaned.length > MAX_HOST_LENGTH) return Option.none();
+  if (String.isEmpty(cleaned) || cleaned.length > MAX_HOST_LENGTH) return Option.none();
   // Hostnames only: letters, digits, dot, hyphen. Rejects anything that
   // could smuggle a path, port, or credentials into the host position.
   if (!/^[a-z0-9.-]+$/.test(cleaned)) return Option.none();
   const allowed =
     HashSet.has(ALLOWED_HOSTS, cleaned) ||
-    Arr.some(
+    Array.some(
       ALLOWED_HOST_SUFFIXES,
       (suffix) => cleaned.endsWith(suffix) && cleaned.length > suffix.length,
     );
@@ -154,10 +154,10 @@ function hasSafeCodeUnits(title: string, index: number): boolean {
  * contain dots (`Mr._Smith`, `A.B`, `...`) stay valid.
  */
 export function normaliseTitle(raw: string): Option.Option<string> {
-  if (!P.isString(raw)) return Option.none();
+  if (!Predicate.isString(raw)) return Option.none();
   const collapsed = raw.trim().replace(/\s+/g, "_");
   const valid =
-    !Str.isEmpty(collapsed) &&
+    !String.isEmpty(collapsed) &&
     collapsed.length <= MAX_TITLE_LENGTH &&
     hasSafeCodeUnits(collapsed, 0) &&
     !/[|#<>[\]{}]/.test(collapsed) &&
@@ -185,7 +185,9 @@ export function requireTitle(value: string, kind = "title"): Effect.Effect<strin
  */
 export function requireRevisionId(revisionId: number): Effect.Effect<number, InvalidRequest> {
   if (!Number.isInteger(revisionId) || revisionId <= 0) {
-    return Effect.fail(new InvalidRequest({ kind: "revisionId", value: String(revisionId) }));
+    return Effect.fail(
+      new InvalidRequest({ kind: "revisionId", value: globalThis.String(revisionId) }),
+    );
   }
   return Effect.succeed(revisionId);
 }

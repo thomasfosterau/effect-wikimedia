@@ -1,5 +1,5 @@
 import type * as DateTime from "effect/DateTime";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -44,8 +44,9 @@ export const uniqueDevices = Effect.fn("Analytics.uniqueDevices")(function* (
     DevicesResponse,
     retry,
   );
-  return Arr.flatMap(Option.toArray(response), ({ items }) =>
-    Arr.flatMap(decoded(items), (row) =>
+
+  return Array.flatMap(Option.toArray(response), ({ items }) =>
+    Array.flatMap(decoded(items), (row) =>
       Option.toArray(
         Option.map(parseTimestamp(row.timestamp), (timestamp): UniqueDevices => ({
           timestamp,

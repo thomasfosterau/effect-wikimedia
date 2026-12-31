@@ -1,4 +1,4 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -157,17 +157,17 @@ export interface ParsedPage {
 export const MAX_PARSE_ENTRIES = 500;
 
 function titledEntries(entries: readonly (typeof TitledEntry.Type)[] = []): readonly string[] {
-  const titles = Arr.getSomes(Arr.map(entries, (entry) => sanitiseText(entry["*"])));
-  return Arr.take(titles, MAX_PARSE_ENTRIES);
+  const titles = Array.getSomes(Array.map(entries, (entry) => sanitiseText(entry["*"])));
+  return Array.take(titles, MAX_PARSE_ENTRIES);
 }
 
 /** Normalises a `ParseResponse`; `None` when the endpoint returned no `parse` result (page missing). */
 export function normaliseParse(response: ParseResponse, title: string): Option.Option<ParsedPage> {
   const parsed = response.parse;
   if (parsed === undefined) return Option.none();
-  const sections = Arr.take(
-    Arr.getSomes(
-      Arr.map(parsed.tocdata?.sections ?? [], (section) =>
+  const sections = Array.take(
+    Array.getSomes(
+      Array.map(parsed.tocdata?.sections ?? [], (section) =>
         Option.map(sanitiseText(section.line), (sectionTitle): ParsedSection => ({
           level: toNonNegativeInt(section.hLevel, 20),
           title: sectionTitle,
@@ -217,5 +217,6 @@ export const parsePage = Effect.fn("Action.parsePage")(function* (
       retry,
     )
     .pipe(absentOnApiError(MISSING_PAGE_CODES));
+
   return Option.flatMap(response, (found) => normaliseParse(found, validTitle));
 });

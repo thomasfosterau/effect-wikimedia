@@ -14,14 +14,14 @@ import { createContext, runInContext } from "node:vm";
 import { it, layer } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Iterable from "effect/Iterable";
 import * as Layer from "effect/Layer";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Dumps, Wikidata } from "../../src/index.ts";
@@ -37,7 +37,7 @@ const parseJson = Schema.decodeSync(Json);
 
 /** Refines an entity-dump record to its per-line error member. */
 const isLineError = (record: Dumps.EntityRecord): record is Dumps.DumpLineError =>
-  P.isTagged(record, "error");
+  Predicate.isTagged(record, "error");
 
 /** The record `decodeEntityLine` yields for a line; fails the test when it yields none. */
 const decodedRecord = (line: string, lineNumber: number): Dumps.EntityRecord =>
@@ -55,6 +55,7 @@ class SliceDump extends Context.Service<SliceDump, { readonly path: string }>()(
       const path = yield* tempPath("slice.json.gz");
       const ndjson = yield* readFixtureBytes("dumps/entities-slice.ndjson");
       yield* writeTestFile(path, yield* gzip(ndjson));
+
       return { path };
     }),
   );
@@ -70,6 +71,7 @@ class BigDump extends Context.Service<
       // Generated here (not inside the timed test) so the constant-memory
       // assertion window covers only the streaming.
       const path = yield* tempPath("big.json.gz");
+
       return { path, uncompressedBytes: yield* writeBigDump(path, BIG_ITEM_COUNT) };
     }),
   );
@@ -97,7 +99,7 @@ describe("stripFraming", () => {
     ['{"id":"Q1"}', Option.some('{"id":"Q1"}')],
     ['  {"id":"Q1"} , ', Option.some('{"id":"Q1"}')],
   ];
-  Arr.forEach(cases, ([input, expected]) => {
+  Array.forEach(cases, ([input, expected]) => {
     const shown = Option.match(expected, { onNone: () => "none", onSome: toJson });
     it(`${toJson(input)} → ${shown}`, () => {
       expect(Dumps.stripFraming(input)).toEqual(expected);
@@ -138,7 +140,7 @@ describe("decodeEntityLine", () => {
 
   // `null` is valid JSON, so it is not an invalid-json line: it parses, and
   // what it parses to is not an entity, the same as `42` or `"x"`.
-  Arr.forEach(["null", "42", '"x"', "[]"], (body) => {
+  Array.forEach(["null", "42", '"x"', "[]"], (body) => {
     it(`a JSON ${body} line degrades to a not-an-entity error element`, () => {
       const record = decodedRecord(`${body},`, 3);
       expect(record).toMatchObject({ _tag: "error" });
@@ -207,8 +209,8 @@ layer(Layer.provideMerge(SliceDump.layer, platform))("entityRecords pipeline", (
       const bytes = Stream.make(new TextEncoder().encode(lines.join("\n")));
       const records = yield* collect(Dumps.entityRecords(bytes));
       expect(records.filter(isLineError)).toEqual([]);
-      const hits = records.filter((r): r is Dumps.EntityHit => !isLineError(r));
-      expect(hits.map((r) => [r.line, r.item.id])).toEqual([
+      const hits = records.filter((record): record is Dumps.EntityHit => !isLineError(record));
+      expect(hits.map((hit) => [hit.line, hit.item.id])).toEqual([
         [2, "Q1"],
         [3, "Q2"],
         [4, "Q3"],
@@ -220,53 +222,56 @@ layer(Layer.provideMerge(SliceDump.layer, platform))("entityRecords pipeline", (
     Effect.gen(function* () {
       const slice = yield* SliceDump;
       const records = yield* collect(Dumps.entityRecords(Dumps.fromFile(slice.path)));
-      const entities = records.filter(P.isTagged("entity"));
+      const entities = records.filter(Predicate.isTagged("entity"));
       const errors = records.filter(isLineError);
       expect(entities.length).toBe(5);
       expect(errors.length).toBe(2);
-      expect(errors.map((e) => e.reason)).toEqual(["dumps/invalid-json", "dumps/not-an-entity"]);
+      expect(errors.map((error) => error.reason)).toEqual([
+        "dumps/invalid-json",
+        "dumps/not-an-entity",
+      ]);
     }),
   );
 
   it.effect("byType keeps only items (4)", () =>
     Effect.gen(function* () {
       const slice = yield* SliceDump;
-      const n = yield* count(
+      const total = yield* count(
         Dumps.fromFile(slice.path).pipe(
           Dumps.entityRecords,
           Dumps.onlyEntities,
           Dumps.byType("item"),
         ),
       );
-      expect(n).toBe(4);
+      expect(total).toBe(4);
     }),
   );
 
   it.effect("withClaim P569 keeps the 2 items with a date-of-birth claim", () =>
     Effect.gen(function* () {
       const slice = yield* SliceDump;
-      const n = yield* count(
+      const total = yield* count(
         Dumps.fromFile(slice.path).pipe(
           Dumps.entityRecords,
           Dumps.onlyEntities,
           Dumps.withClaim("P569"),
         ),
       );
-      expect(n).toBe(2);
+      expect(total).toBe(2);
     }),
   );
 
   it.effect("withSitelink enwiki keeps the 1 item with an enwiki sitelink", () =>
     Effect.gen(function* () {
       const slice = yield* SliceDump;
-      const n = yield* count(
+      const total = yield* count(
         Dumps.fromFile(slice.path).pipe(
           Dumps.entityRecords,
           Dumps.onlyEntities,
           Dumps.withSitelink("enwiki"),
         ),
       );
-      expect(n).toBe(1);
+      expect(total).toBe(1);
     }),
   );
 });
@@ -281,16 +286,16 @@ const BIG_ITEM_LINE =
  * line so the *fixture build* never buffers the whole dump either). Returns the
  * uncompressed byte size.
  */
-const writeBigDump = Effect.fn("writeBigDump")(function* (path: string, n: number) {
+const writeBigDump = Effect.fn("writeBigDump")(function* (path: string, total: number) {
   // Written in ~256 KB blocks (not per line) — keeps the fixture build fast
   // and low-memory, ~200x faster than yielding 300k tiny strings. Every line
   // but the last carries the array's trailing comma.
   const BLOCK_BYTES = 262_144;
   const linesPerBlock = Math.ceil(BLOCK_BYTES / (BIG_ITEM_LINE.length + 2));
-  const blockCount = Math.ceil(n / linesPerBlock);
+  const blockCount = Math.ceil(total / linesPerBlock);
   let bytes = 0;
   const block = (index: number): string => {
-    const lines = Math.min(linesPerBlock, n - index * linesPerBlock);
+    const lines = Math.min(linesPerBlock, total - index * linesPerBlock);
     const body =
       index === blockCount - 1
         ? `${BIG_ITEM_LINE},\n`.repeat(lines - 1) + `${BIG_ITEM_LINE}\n]\n`
@@ -309,6 +314,7 @@ const writeBigDump = Effect.fn("writeBigDump")(function* (path: string, n: numbe
   yield* Stream.fromReadableStream({ evaluate: () => gzipped, onError: String }).pipe(
     Stream.run(fs.sink(path)),
   );
+
   return bytes;
 });
 
@@ -347,8 +353,8 @@ interface Retained {
 function retained(): Retained {
   collectGarbage();
   collectGarbage();
-  const m = process.memoryUsage();
-  return { heap: m.heapUsed, offHeap: m.external };
+  const memoryUsage = process.memoryUsage();
+  return { heap: memoryUsage.heapUsed, offHeap: memoryUsage.external };
 }
 
 /** How many streamed items pass between retained-memory samples. */
@@ -382,7 +388,7 @@ layer(Layer.provideMerge(BigDump.layer, platform), { timeout: "120 seconds" })(
           const samples: Array<Retained> = [];
           let seen = 0;
 
-          const n = yield* count(
+          const total = yield* count(
             Dumps.fromFile(big.path).pipe(
               Dumps.entityRecords,
               Dumps.onlyEntities,
@@ -391,18 +397,21 @@ layer(Layer.provideMerge(BigDump.layer, platform), { timeout: "120 seconds" })(
                 Effect.sync(() => {
                   seen += 1;
                   if (seen % SAMPLE_EVERY === 0) {
-                    const r = retained();
-                    samples.push({ heap: r.heap - base.heap, offHeap: r.offHeap - base.offHeap });
+                    const retainedResult = retained();
+                    samples.push({
+                      heap: retainedResult.heap - base.heap,
+                      offHeap: retainedResult.offHeap - base.offHeap,
+                    });
                   }
                 }),
               ),
             ),
           );
 
-          expect(n).toBe(BIG_ITEM_COUNT);
+          expect(total).toBe(BIG_ITEM_COUNT);
           expect(samples).toHaveLength(BIG_ITEM_COUNT / SAMPLE_EVERY);
-          const peakHeapMb = toMegabytes(Math.max(...samples.map((s) => s.heap)));
-          const peakOffHeapMb = toMegabytes(Math.max(...samples.map((s) => s.offHeap)));
+          const peakHeapMb = toMegabytes(Math.max(...samples.map((sample) => sample.heap)));
+          const peakOffHeapMb = toMegabytes(Math.max(...samples.map((sample) => sample.offHeap)));
           // Growth, on- and off-heap, from the first sample (pipeline warmed up,
           // 10k items in) to the last (the whole dump read): a pipeline that holds
           // one line at a time retains the same at both, while one that keeps

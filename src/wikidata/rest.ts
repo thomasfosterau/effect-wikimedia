@@ -6,12 +6,12 @@
  * @module
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import {
   lenient,
@@ -98,7 +98,7 @@ const datavalueOf = (dataType: string, content: Schema.Json): Schema.JsonObject 
   if (dataType === "time" && isJsonObject(content)) {
     // The REST API leaves out the fields Wikibase always sets to 0.
     const defaults: Schema.JsonObject = { timezone: 0, before: 0, after: 0 };
-    return { type: "time", value: R.union(defaults, content, (_, given) => given) };
+    return { type: "time", value: Record.union(defaults, content, (_, given) => given) };
   }
   const type = HashMap.get(DATAVALUE_TYPES, dataType);
   if (Option.isSome(type)) return { type: type.value, value: content };
@@ -122,12 +122,12 @@ const snakOf = ({ property, value }: RestPart): Schema.JsonObject => {
 
 /** Groups REST parts by property, in first-seen order, as the Action API's snak maps. */
 const snakMap = (parts: ReadonlyArray<RestPart>) => {
-  const order = Arr.dedupe(Arr.map(parts, (part) => part.property.id));
-  const snaks: Schema.JsonObject = R.fromEntries(
-    Arr.map(order, (id) => [
+  const order = Array.dedupe(Array.map(parts, (part) => part.property.id));
+  const snaks: Schema.JsonObject = Record.fromEntries(
+    Array.map(order, (id) => [
       id,
-      Arr.map(
-        Arr.filter(parts, (part) => part.property.id === id),
+      Array.map(
+        Array.filter(parts, (part) => part.property.id === id),
         snakOf,
       ),
     ]),
@@ -136,11 +136,11 @@ const snakMap = (parts: ReadonlyArray<RestPart>) => {
 };
 
 const statementOf = (statement: RestStatement): Schema.JsonObject => {
-  const qualifiers = snakMap(Arr.filter(statement.qualifiers ?? [], P.isNotUndefined));
-  const references = Arr.map(
-    Arr.filter(statement.references ?? [], P.isNotUndefined),
+  const qualifiers = snakMap(Array.filter(statement.qualifiers ?? [], Predicate.isNotUndefined));
+  const references = Array.map(
+    Array.filter(statement.references ?? [], Predicate.isNotUndefined),
     (reference) => {
-      const { snaks, order } = snakMap(Arr.filter(reference.parts, P.isNotUndefined));
+      const { snaks, order } = snakMap(Array.filter(reference.parts, Predicate.isNotUndefined));
       return {
         ...(reference.hash !== undefined && { hash: reference.hash }),
         snaks,
@@ -160,7 +160,7 @@ const statementOf = (statement: RestStatement): Schema.JsonObject => {
 };
 
 const terms = (record: Readonly<Record<string, string>> = {}) =>
-  R.map(record, (value, language) => ({ language, value }));
+  Record.map(record, (value, language) => ({ language, value }));
 
 /**
  * A REST API entity in the Action API's wire format: labels and
@@ -173,13 +173,13 @@ const toActionEntity = (entity: RestEntity): Schema.JsonObject => ({
   ...(entity.type !== undefined && { type: entity.type }),
   labels: terms(entity.labels),
   descriptions: terms(entity.descriptions),
-  aliases: R.map(entity.aliases ?? {}, (list, language) =>
-    Arr.map(Arr.filter(list, P.isNotUndefined), (value) => ({ language, value })),
+  aliases: Record.map(entity.aliases ?? {}, (list, language) =>
+    Array.map(Array.filter(list, Predicate.isNotUndefined), (value) => ({ language, value })),
   ),
-  claims: R.map(entity.statements ?? {}, (list) =>
-    Arr.map(Arr.filter(list, P.isNotUndefined), statementOf),
+  claims: Record.map(entity.statements ?? {}, (list) =>
+    Array.map(Array.filter(list, Predicate.isNotUndefined), statementOf),
   ),
-  sitelinks: R.map(entity.sitelinks ?? {}, ({ title, badges }, site) => ({
+  sitelinks: Record.map(entity.sitelinks ?? {}, ({ title, badges }, site) => ({
     site,
     title,
     badges: badges ?? [],
@@ -220,6 +220,7 @@ export const getEntityRest = (
       RestEntity,
       retry,
     );
+
     return normaliseItem(toActionEntity(entity));
   }).pipe(
     Effect.catchReason("RequestFailed", "HttpStatusFailure", (reason, error) =>
