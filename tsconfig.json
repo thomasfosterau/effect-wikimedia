@@ -49,13 +49,7 @@
       }
     ]
   },
-  "include": [
-    "alchemy.run.ts",
-    "src/**/*",
-    "tests/**/*",
-    "vite.config.ts",
-    "scripts/verify-release-artifact.ts"
-  ],
+  "include": ["alchemy.run.ts", "src/**/*", "tests/**/*", "vite.config.ts", "scripts/*.ts"],
   // `tests/dist-consumer/` type-checks against the built `dist/` under its own
   // tsconfig (`vp run check:dist`), not against `src/`.
   "exclude": ["node_modules", "dist", "tests/dist-consumer"]

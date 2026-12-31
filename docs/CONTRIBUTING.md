@@ -10,16 +10,17 @@
 
 [Vite+](https://viteplus.dev) (`vp`) manages Node and pnpm and runs every task. `vp install` installs dependencies, the git hooks (pre-commit runs `vp staged`, then `vp run fallow:audit`) and, through `prepare`, the Effect-patched `tsc` and oxlint.
 
-| Command                                  | What it does                                                                 |
-| ---------------------------------------- | ---------------------------------------------------------------------------- |
-| `vp check`                               | Format (Oxfmt) and lint (Oxlint with the Effect presets, type-aware)         |
-| `vp run check`                           | Type gate: the Effect-patched native `tsc`, which reports Effect diagnostics |
-| `vp run test:unit`                       | Unit tests, writing the coverage map fallow reads                            |
-| `vp run fallow` / `vp run fallow:health` | Dead code and duplication / complexity                                       |
-| `vp run build`                           | `vp pack` → `dist/`                                                          |
-| `vp run check:dist`                      | Type-checks `tests/dist-consumer/` against the emitted declarations          |
-| `vp run docgen`                          | TypeDoc; fails on an undocumented export or an unresolved `{@link}`          |
-| `vp run ci`                              | Everything CI runs, in order (`pnpm audit` needs the network)                |
+| Command                                  | What it does                                                                                                                 |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `vp check`                               | Format (Oxfmt) and lint (Oxlint with the Effect presets, type-aware)                                                         |
+| `vp run check`                           | Type gate: the Effect-patched native `tsc`, which reports Effect diagnostics                                                 |
+| `vp run test:unit`                       | Unit tests, writing the coverage map fallow reads                                                                            |
+| `vp run fallow` / `vp run fallow:health` | Dead code and duplication / complexity                                                                                       |
+| `vp run build`                           | `vp pack` → `dist/`                                                                                                          |
+| `vp run bundle:budgets`                  | Checks what each entry costs an app, and that it tree-shakes, against `bundle-budgets.json`; `-- --write` resets the budgets |
+| `vp run check:dist`                      | Type-checks `tests/dist-consumer/` against the emitted declarations                                                          |
+| `vp run docgen`                          | TypeDoc; fails on an undocumented export or an unresolved `{@link}`                                                          |
+| `vp run ci`                              | Everything CI runs, in order (`pnpm audit` needs the network)                                                                |
 
 [Fallow](https://docs.fallow.tools) is a guide, not dogma: use it to polish your work. `vp run fallow:audit` (the pre-commit hook) fails only on findings your change introduces. Before deleting "unused" code, trace it: `vp exec fallow dead-code --trace <file>:<export>`.
 
@@ -34,6 +35,7 @@ Every external version lives in the `pnpm-workspace.yaml` catalog; never edit on
 - Absent values are `Option`. Options-object members are `readonly x?: T` (`exactOptionalPropertyTypes` is on); wire schemas keep native optionals.
 - Errors are `Schema.TaggedError` classes with a brand type argument. Relative imports carry `.ts`.
 - Fix lint findings in code; a rule is relaxed only in `vite.config.ts`, scoped, with its reason.
+- **Tree shaking.** An app that uses one export must not ship the rest: `vp pack` writes one file per module (`unbundle`), so `export * as X` stays a namespace a bundler can take apart, and `scripts/pure-calls.ts` marks every call a module makes while loading as pure. So a call made for its effect is a statement of its own, never the value of a `const`.
 - Comments: a short file header only where it adds context; doc comments on exports where they add to IntelliSense (description first, then tags; TypeDoc needs every export documented and every `{@link}` resolvable in the published surface). Inline comments only for the non-obvious. No references to issues, PRs or history.
 - Tests follow the shared [testing policy](https://github.com/thomasfosterau/create/blob/trunk/docs/testing.md). They take `it` / `layer` from `@effect/vitest` and the rest from `vite-plus/test`. Never hit the network: use the fixtures in `tests/fixtures/` and stub `FetchHttpClient.Fetch`. `tests/fuzz.test.ts` feeds the parsers seeded mutations of valid input and lists the seeds that fail: add a new parser to it, and run it for longer after changing one (`FUZZ_RUNS=20000`). A bug it finds gets a test of its own. Test logic and edge cases, not what the type system already checks.
 
