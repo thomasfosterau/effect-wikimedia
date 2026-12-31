@@ -1,0 +1,58 @@
+{
+  "@thomasfosterau/effect-wikimedia": {
+    "gzip": 68500,
+    "unused": 43700
+  },
+  "@thomasfosterau/effect-wikimedia/Edit": {
+    "gzip": 9300,
+    "unused": 19200
+  },
+  "@thomasfosterau/effect-wikimedia/Analytics": {
+    "gzip": 9200,
+    "unused": 19100
+  },
+  "@thomasfosterau/effect-wikimedia/Enterprise": {
+    "gzip": 5900,
+    "unused": 300
+  },
+  "@thomasfosterau/effect-wikimedia/Action": {
+    "gzip": 12400,
+    "unused": 21400
+  },
+  "@thomasfosterau/effect-wikimedia/Commons": {
+    "gzip": 10400,
+    "unused": 19200
+  },
+  "@thomasfosterau/effect-wikimedia/Core": {
+    "gzip": 7800,
+    "unused": 19100
+  },
+  "@thomasfosterau/effect-wikimedia/Dumps": {
+    "gzip": 9400,
+    "unused": 200
+  },
+  "@thomasfosterau/effect-wikimedia/EventStreams": {
+    "gzip": 8300,
+    "unused": 19500
+  },
+  "@thomasfosterau/effect-wikimedia/Reconciliation": {
+    "gzip": 17200,
+    "unused": 20600
+  },
+  "@thomasfosterau/effect-wikimedia/Rest": {
+    "gzip": 7800,
+    "unused": 19200
+  },
+  "@thomasfosterau/effect-wikimedia/Sparql": {
+    "gzip": 8600,
+    "unused": 19200
+  },
+  "@thomasfosterau/effect-wikimedia/Wikidata": {
+    "gzip": 11200,
+    "unused": 19300
+  },
+  "@thomasfosterau/effect-wikimedia/Wikitext": {
+    "gzip": 26400,
+    "unused": 20700
+  }
+}

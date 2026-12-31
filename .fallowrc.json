@@ -70,7 +70,9 @@
   "overrides": [{ "files": ["tests/**"], "rules": { "high-crap-score": "off" } }],
   // CRAP scores need the coverage `vp run test:unit` writes.
   "health": {
-    "coverage": "coverage/coverage-final.json"
+    "coverage": "coverage/coverage-final.json",
+    // Copies of create's templates. The build runs them, so no test covers them.
+    "ignore": ["scripts/bundle-budgets.ts", "scripts/pure-calls.ts"]
   },
   "duplication": {
     "ignoredClones": [

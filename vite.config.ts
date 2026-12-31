@@ -2,6 +2,7 @@ import { recommended } from "@effect/tsgo/oxlint-presets";
 import effect from "@enfect/oxlint";
 import * as Record from "effect/Record";
 import { defineConfig } from "vite-plus";
+import { pureCalls } from "./scripts/pure-calls.ts";
 
 /** The Oxlint config shape the presets share, named without depending on `oxlint` directly. */
 type OxlintConfig = typeof recommended;
@@ -56,6 +57,14 @@ export default defineConfig({
           "tsc6 -p tests/dist-consumer/tsconfig.json",
         ],
         dependsOn: ["build"],
+      },
+      // What each public entry costs an app, against bundle-budgets.json:
+      // fails when one outgrows its budget or stops tree-shaking. `-- --write`
+      // resets the budgets to today's sizes plus 10%.
+      "bundle:budgets": {
+        command: "node scripts/bundle-budgets.ts",
+        dependsOn: ["build"],
+        cache: false,
       },
       // TypeDoc fails on an undocumented export or an unresolved `{@link}`.
       docgen: "typedoc",
@@ -124,6 +133,7 @@ export default defineConfig({
           "vp run fallow:health",
           "vp run build",
           "vp run check:dist",
+          "vp run bundle:budgets",
           "vp run docgen",
           "pnpm audit --audit-level high",
         ],
@@ -146,6 +156,7 @@ export default defineConfig({
     // One output file per module keeps each surface tree-shakeable
     // (tests/tree-shaking.test.ts).
     unbundle: true,
+    plugins: [pureCalls()],
     dts: true,
     sourcemap: true,
     deps: {
@@ -212,7 +223,11 @@ export default defineConfig({
     },
     overrides: [
       {
-        files: ["scripts/verify-release-artifact.ts"],
+        files: [
+          "scripts/bundle-budgets.ts",
+          "scripts/pure-calls.ts",
+          "scripts/verify-release-artifact.ts",
+        ],
         rules: {
           "effect/avoid-direct-json": "off",
           "effect/avoid-native-fetch": "off",
