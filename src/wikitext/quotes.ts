@@ -30,9 +30,9 @@
  * @module wikitext/quotes
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import type { Formatting, Node } from "./ast.ts";
 
 const SPACE = " ";
@@ -55,7 +55,7 @@ function modeOf(markupLen: 2 | 3 | 5): Formatting["mode"] {
   return markupLen === 2 ? "italic" : markupLen === 3 ? "bold" : "bold-italic";
 }
 
-const isFormattingTag = P.isTagged("Formatting");
+const isFormattingTag = Predicate.isTagged("Formatting");
 const isFormatting = (node: Node): node is Formatting => isFormattingTag(node);
 
 /**
@@ -63,16 +63,16 @@ const isFormatting = (node: Node): node is Formatting => isFormattingTag(node);
  * fragment, returning a new list (unchanged when the fragment has none).
  */
 export function resolveQuotes(nodes: Node[], src: string): Node[] {
-  if (!Arr.some(nodes, isFormatting)) return nodes;
+  if (!Array.some(nodes, isFormatting)) return nodes;
   // Resolved (mode, lead) per Formatting node, in the nodes' order.
-  const resolved = Arr.flatMap(lineGroups(Arr.filter(nodes, isFormatting), src), (group) =>
+  const resolved = Array.flatMap(lineGroups(Array.filter(nodes, isFormatting), src), (group) =>
     resolveLine(group, src),
   );
   let next = 0;
-  return nodes.map((n) => {
-    if (!isFormatting(n)) return n;
-    const r = Arr.getUnsafe(resolved, next++);
-    return { ...n, mode: modeOf(r.markupLen), leadingLiterals: r.lead };
+  return nodes.map((node) => {
+    if (!isFormatting(node)) return node;
+    const normalised = Array.getUnsafe(resolved, next++);
+    return { ...node, mode: modeOf(normalised.markupLen), leadingLiterals: normalised.lead };
   });
 }
 
@@ -81,8 +81,8 @@ export function resolveQuotes(nodes: Node[], src: string): Node[] {
  * one token's end and the next's start starts a fresh line group.
  */
 function lineGroups(tokens: readonly Formatting[], src: string): Formatting[][] {
-  return Arr.reduce(tokens, Arr.empty<Formatting[]>(), (groups, token, i) => {
-    const prev = tokens[i - 1];
+  return Array.reduce(tokens, Array.empty<Formatting[]>(), (groups, token, index) => {
+    const prev = tokens[index - 1];
     const last = groups[groups.length - 1];
     if (prev === undefined || last === undefined) groups.push([token]);
     else if (src.lastIndexOf("\n", token.span.start - 1) >= prev.span.end) groups.push([token]);
@@ -118,41 +118,43 @@ function precedingKind(before: string): Preceding {
 }
 
 /**
- * The text `doQuotes` sees before token `i`: the line from the previous run
+ * The text `doQuotes` sees before token `index`: the line from the previous run
  * on it (or from the line start) up to this run, plus the literal apostrophe
  * a run of four sheds.
  */
 function precedingText(
   tokens: readonly Formatting[],
   norm: readonly Normalised[],
-  i: number,
+  index: number,
   src: string,
 ): string {
-  const start = Arr.getUnsafe(tokens, i).span.start;
-  const prev = tokens[i - 1];
+  const start = Array.getUnsafe(tokens, index).span.start;
+  const prev = tokens[index - 1];
   const from = prev === undefined ? src.lastIndexOf("\n", start - 1) + 1 : prev.span.end;
-  return src.slice(from, start) + "'".repeat(Arr.getUnsafe(norm, i).lead);
+  return src.slice(from, start) + "'".repeat(Array.getUnsafe(norm, index).lead);
 }
 
 // MediaWiki's per-line doQuotes resolution (run normalisation + odd-bold heuristic).
 function resolveLine(tokens: readonly Formatting[], src: string): Normalised[] {
-  const norm = tokens.map((t) => normalise(t.marks.length));
-  const numBold = Arr.countBy(norm, (n) => n.markupLen !== 2);
-  const numItalics = Arr.countBy(norm, (n) => n.markupLen !== 3);
+  const norm = tokens.map((token) => normalise(token.marks.length));
+  const numBold = Array.countBy(norm, (normalised) => normalised.markupLen !== 2);
+  const numItalics = Array.countBy(norm, (normalised) => normalised.markupLen !== 3);
   // MediaWiki requires an odd count of both.
   if (numBold % 2 === 0 || numItalics % 2 === 0) return norm;
   // Reinterpret one `'''` as a literal apostrophe + `''`.
-  const kinds = tokens.map((_, i) =>
-    Arr.getUnsafe(norm, i).markupLen === 3
-      ? Option.some(precedingKind(precedingText(tokens, norm, i, src)))
+  const kinds = tokens.map((_, index) =>
+    Array.getUnsafe(norm, index).markupLen === 3
+      ? Option.some(precedingKind(precedingText(tokens, norm, index, src)))
       : Option.none(),
   );
-  const chosen = Arr.findFirst(PRECEDING_PRIORITY, (kind) =>
-    Arr.findFirstIndex(kinds, Option.contains(kind)),
+  const chosen = Array.findFirst(PRECEDING_PRIORITY, (kind) =>
+    Array.findFirstIndex(kinds, Option.contains(kind)),
   );
   return Option.match(chosen, {
     onNone: () => norm,
     onSome: (at): Normalised[] =>
-      norm.map((n, i) => (i === at ? { markupLen: 2, lead: n.lead + 1 } : n)),
+      norm.map((normalised, index) =>
+        index === at ? { markupLen: 2, lead: normalised.lead + 1 } : normalised,
+      ),
   });
 }

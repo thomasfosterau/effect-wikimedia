@@ -6,7 +6,7 @@
  * @module tests/citations
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import { layer } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -17,28 +17,31 @@ import { readFixture } from "./helpers/fixtures.ts";
 
 /** The value of `option`, failing the test when it is `None`. */
 const some = <A>(option: Option.Option<A>, what: string): A =>
-  Option.match(option, { onNone: () => expect.unreachable(`no ${what}`), onSome: (a) => a });
+  Option.match(option, {
+    onNone: () => expect.unreachable(`no ${what}`),
+    onSome: (value) => value,
+  });
 
 layer(NodeServices.layer)("citations", (it) => {
   it("parses each body with spans in the page and finds its citation templates", () => {
     const page =
       'Intro.<ref name="nyt">{{cite news|title=Hi|url=x}} and [[Link]]</ref> More.<ref>Plain.</ref>';
     const all = citations(parse(page));
-    expect(all.map((c) => [Option.getOrNull(c.name), c.reuse])).toEqual([
+    expect(all.map((citation) => [Option.getOrNull(citation.name), citation.reuse])).toEqual([
       ["nyt", false],
       [null, false],
     ]);
-    const first = some(Arr.head(all), "citation");
-    Arr.forEach(
+    const first = some(Array.head(all), "citation");
+    Array.forEach(
       filter(some(first.body, "body"), () => true),
       (node) => {
         expect(page.slice(node.span.start, node.span.end)).toBe(serializeNodes([node]));
       },
     );
-    expect(first.templates.map((t) => page.slice(t.span.start, t.span.end))).toEqual([
-      "{{cite news|title=Hi|url=x}}",
-    ]);
-    expect(all.map((c) => c.templates.length)).toEqual([1, 0]);
+    expect(
+      first.templates.map((template) => page.slice(template.span.start, template.span.end)),
+    ).toEqual(["{{cite news|title=Hi|url=x}}"]);
+    expect(all.map((citation) => citation.templates.length)).toEqual([1, 0]);
   });
 
   it("links a reuse to the first definition of its name in its group", () => {
@@ -46,14 +49,20 @@ layer(NodeServices.layer)("citations", (it) => {
       '<ref name=a>A</ref><ref name="b" group="note">B</ref><ref name="a" /><ref name=b group=note></ref><ref name="b" />',
     );
     const all = citations(doc);
-    expect(all.map((c) => [c.reuse, Option.getOrNull(c.definition)])).toEqual([
+    expect(all.map((citation) => [citation.reuse, Option.getOrNull(citation.definition)])).toEqual([
       [false, null],
       [false, null],
       [true, 0],
       [true, 1],
       [true, null],
     ]);
-    expect(all.map((c) => Option.getOrNull(c.group))).toEqual([null, "note", null, "note", null]);
+    expect(all.map((citation) => Option.getOrNull(citation.group))).toEqual([
+      null,
+      "note",
+      null,
+      "note",
+      null,
+    ]);
     expect(all[2]?.ref).toBe(doc.children[2]);
   });
 
@@ -70,8 +79,8 @@ layer(NodeServices.layer)("citations", (it) => {
       const all = citations(parse(page));
       expect(all.length).toBeGreaterThan(0);
       expect(all[0]?.name).toEqual(Option.some("bio"));
-      Arr.forEach(all, (c) =>
-        Option.match(c.body, {
+      Array.forEach(all, (citation) =>
+        Option.match(citation.body, {
           onNone: () => undefined,
           onSome: (body) => expect(page.slice(body.span.start, body.span.end)).toBe(body.source),
         }),

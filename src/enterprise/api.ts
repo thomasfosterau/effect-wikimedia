@@ -1,4 +1,4 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -56,7 +56,7 @@ const getJson = <S extends Schema.Top>(
   });
 
 const decoded = <A>(rows: ReadonlyArray<A>): ReadonlyArray<Exclude<A, undefined>> =>
-  Arr.filter(rows, (row): row is Exclude<A, undefined> => row !== undefined);
+  Array.filter(rows, (row): row is Exclude<A, undefined> => row !== undefined);
 
 /**
  * Looks an article up by name across every project Enterprise serves
@@ -84,13 +84,15 @@ export const article = Effect.fn("Enterprise.article")(function* (
       reason.status === 404 ? Effect.succeed([]) : Effect.fail(error),
     ),
   );
-  return Arr.map(decoded(rows), toArticle);
+
+  return Array.map(decoded(rows), toArticle);
 });
 
 /** The projects Enterprise serves (`/v2/projects`), narrowed by `options`. */
 export const projects = Effect.fn("Enterprise.projects")(function* (options?: QueryOptions) {
   const rows = yield* getJson("/v2/projects", ProjectsWire, options);
-  return Arr.map(decoded(rows), toProject);
+
+  return Array.map(decoded(rows), toProject);
 });
 
 /** One project (`/v2/projects/{identifier}`), such as `enwiki`; `None` when Enterprise doesn't serve it. */
@@ -115,7 +117,8 @@ const absentOn404 = <A, R>(
 /** The snapshots available (`/v2/snapshots`), narrowed by `options`. */
 export const snapshots = Effect.fn("Enterprise.snapshots")(function* (options?: QueryOptions) {
   const rows = yield* getJson("/v2/snapshots", lenientArray(SnapshotWire), options);
-  return Arr.map(decoded(rows), toSnapshot);
+
+  return Array.map(decoded(rows), toSnapshot);
 });
 
 /**
@@ -134,7 +137,8 @@ export const snapshot = Effect.fn("Enterprise.snapshot")(function* (identifier: 
 export const chunks = Effect.fn("Enterprise.chunks")(function* (identifier: string) {
   const id = yield* requireIdentifier(identifier);
   const rows = yield* getJson(`/v2/snapshots/${id}/chunks`, lenientArray(ChunkWire));
-  return Arr.map(decoded(rows), (wire): SnapshotFile => toSnapshotFile(wire));
+
+  return Array.map(decoded(rows), (wire): SnapshotFile => toSnapshotFile(wire));
 });
 
 const decodeLine = Schema.decodeUnknownEffect(Schema.fromJsonString(ArticleWire));
@@ -158,6 +162,7 @@ const downloadOf = (path: Effect.Effect<string, InvalidRequest>) =>
   Stream.unwrap(
     Effect.gen(function* () {
       const client = yield* EnterpriseClient;
+
       return articlesOf(client.download(yield* path));
     }),
   );
@@ -188,6 +193,7 @@ export const downloadChunk = (
     Effect.gen(function* () {
       const snapshotId = yield* requireIdentifier(snapshotIdentifier);
       const chunkId = yield* requireIdentifier(chunkIdentifier);
+
       return `/v2/snapshots/${snapshotId}/chunks/${chunkId}/download`;
     }),
   );

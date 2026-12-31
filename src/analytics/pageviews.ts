@@ -1,4 +1,4 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -63,6 +63,7 @@ export const pageviewsPerArticle = Effect.fn("Analytics.pageviewsPerArticle")(fu
     ViewsResponse,
     retry,
   );
+
   return viewPoints(response);
 });
 
@@ -82,6 +83,7 @@ export const pageviewsAggregate = Effect.fn("Analytics.pageviewsAggregate")(func
     ViewsResponse,
     retry,
   );
+
   return viewPoints(response);
 });
 
@@ -127,9 +129,9 @@ const TopResponse = Schema.Struct({
 });
 
 const toTopPages = (response: Option.Option<typeof TopResponse.Type>): ReadonlyArray<TopPage> =>
-  Arr.flatMap(Option.toArray(response), ({ items }) =>
-    Arr.flatMap(decoded(items), ({ articles }) =>
-      Arr.flatMap(decoded(articles), (row) =>
+  Array.flatMap(Option.toArray(response), ({ items }) =>
+    Array.flatMap(decoded(items), ({ articles }) =>
+      Array.flatMap(decoded(articles), (row) =>
         Option.toArray(
           Option.map(Option.fromUndefinedOr(row.views ?? row.views_ceil), (views): TopPage => ({
             title: row.article.replaceAll("_", " "),
@@ -160,6 +162,7 @@ export const topPages = Effect.fn("Analytics.topPages")(function* (
     TopResponse,
     retry,
   );
+
   return toTopPages(response);
 });
 
@@ -181,6 +184,7 @@ export const topPagesPerCountry = Effect.fn("Analytics.topPagesPerCountry")(func
     TopResponse,
     retry,
   );
+
   return toTopPages(response);
 });
 
@@ -228,9 +232,10 @@ export const topCountries = Effect.fn("Analytics.topCountries")(function* (
     CountriesResponse,
     retry,
   );
-  return Arr.flatMap(Option.toArray(response), ({ items }) =>
-    Arr.flatMap(decoded(items), ({ countries }) =>
-      Arr.map(decoded(countries), (row): TopCountry => ({
+
+  return Array.flatMap(Option.toArray(response), ({ items }) =>
+    Array.flatMap(decoded(items), ({ countries }) =>
+      Array.map(decoded(countries), (row): TopCountry => ({
         country: row.country,
         rank: row.rank,
         views: row.views_ceil,

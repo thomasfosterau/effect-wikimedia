@@ -57,13 +57,13 @@
  * @module dumps/xml
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 
 // ── Typed record model ───────────────────────────────────────────────────
 
@@ -307,7 +307,7 @@ function openToken(body: string): XmlToken {
   const name = tagName(body);
   const trimmed = body.trim();
   const attributes = trimmed.slice(nameEnd(trimmed)).trim();
-  return Str.isEmpty(attributes) ? { t: "open", name } : { t: "open", name, attributes };
+  return String.isEmpty(attributes) ? { t: "open", name } : { t: "open", name, attributes };
 }
 
 /**
@@ -318,7 +318,7 @@ function openToken(body: string): XmlToken {
  */
 export function classifyTag(tag: string): readonly XmlToken[] {
   const inner = tag.slice(1, -1).trim();
-  if (Str.isEmpty(inner) || inner.startsWith("!") || inner.startsWith("?")) return [];
+  if (String.isEmpty(inner) || inner.startsWith("!") || inner.startsWith("?")) return [];
   if (inner.startsWith("/")) return [{ t: "close", name: tagName(inner.slice(1)) }];
   if (inner.endsWith("/")) {
     const open = openToken(inner.slice(0, -1));
@@ -340,7 +340,8 @@ export interface XmlTokenization {
 
 // One lexeme of a buffer holding no partial tag: a whole tag, from `<` to the
 // first `>` after it (which may span a stray `<`), or a maximal run of text.
-const XML_TOKEN_RE = /<[^>]*>|[^<]+/g;
+// Such a buffer never needs the `$`; it keeps matching linear on any input.
+const XML_TOKEN_RE = /<[^>]*(?:>|$)|[^<]+/g;
 
 /**
  * Scans a buffer into complete tokens plus the unconsumed tail (`rest`) to
@@ -359,8 +360,8 @@ export function tokenizeXml(buffer: string): XmlTokenization {
   // first after the last `>`) matters, and everything from it is carried.
   const partial = buffer.indexOf("<", buffer.lastIndexOf(">") + 1);
   const complete = partial === -1 ? buffer : buffer.slice(0, partial);
-  const tokens = Arr.flatMap(
-    Array.from(complete.matchAll(XML_TOKEN_RE)),
+  const tokens = Array.flatMap(
+    globalThis.Array.from(complete.matchAll(XML_TOKEN_RE)),
     ([lexeme]): readonly XmlToken[] =>
       lexeme.startsWith("<") ? classifyTag(lexeme) : [{ t: "text", value: lexeme }],
   );
@@ -394,7 +395,7 @@ function decodeXmlEntity(match: string): string {
   if (Option.isSome(named)) return named.value;
   const isHex = match.charAt(2) === "x" || match.charAt(2) === "X";
   const code = isHex ? Number.parseInt(match.slice(3, -1), 16) : Number(match.slice(2, -1));
-  return isXmlChar(code) ? String.fromCodePoint(code) : match;
+  return isXmlChar(code) ? globalThis.String.fromCodePoint(code) : match;
 }
 
 // XML 1.0's `Char` production: the code points a character reference may
@@ -450,14 +451,14 @@ const MAX_TEXT_LENGTH = 16 * 1024 * 1024;
 /** Parses a non-negative integer field; `None` for anything else. */
 function toInt(value: string): Option.Option<number> {
   if (!/^\d{1,18}$/.test(value.trim())) return Option.none();
-  const n = Number.parseInt(value.trim(), 10);
-  return Number.isSafeInteger(n) ? Option.some(n) : Option.none();
+  const int = Number.parseInt(value.trim(), 10);
+  return Number.isSafeInteger(int) ? Option.some(int) : Option.none();
 }
 
 /** Trims and length-bounds a short field; `None` when empty. */
 function toField(value: string): Option.Option<string> {
   const trimmed = value.trim();
-  if (Str.isEmpty(trimmed)) return Option.none();
+  if (String.isEmpty(trimmed)) return Option.none();
   return Option.some(
     trimmed.length > MAX_FIELD_LENGTH ? trimmed.slice(0, MAX_FIELD_LENGTH) : trimmed,
   );
@@ -528,28 +529,29 @@ type Setter<T> = (record: T, value: string) => void;
 
 /** Page-level leaf setters, keyed by element name. */
 const PAGE_SETTERS = {
-  title: (p, v) => (p.title = toField(v)),
-  ns: (p, v) => (p.ns = toInt(v)),
-  id: (p, v) => (p.id = toInt(v)),
+  title: (mutablePage, value) => (mutablePage.title = toField(value)),
+  ns: (mutablePage, value) => (mutablePage.ns = toInt(value)),
+  id: (mutablePage, value) => (mutablePage.id = toInt(value)),
 } satisfies Readonly<Record<string, Setter<MutablePage>>>;
 
 /** Revision-level leaf setters, keyed by element name. */
 const REVISION_SETTERS = {
-  id: (r, v) => (r.id = toInt(v)),
-  parentid: (r, v) => (r.parentId = toInt(v)),
-  timestamp: (r, v) => (r.timestamp = toField(v)),
-  comment: (r, v) => (r.comment = toField(v)),
-  model: (r, v) => (r.model = toField(v)),
-  format: (r, v) => (r.format = toField(v)),
-  text: (r, v) => (r.text = Str.isEmpty(v) ? Option.none() : Option.some(v)),
-  sha1: (r, v) => (r.sha1 = toField(v)),
+  id: (mutableRevision, value) => (mutableRevision.id = toInt(value)),
+  parentid: (mutableRevision, value) => (mutableRevision.parentId = toInt(value)),
+  timestamp: (mutableRevision, value) => (mutableRevision.timestamp = toField(value)),
+  comment: (mutableRevision, value) => (mutableRevision.comment = toField(value)),
+  model: (mutableRevision, value) => (mutableRevision.model = toField(value)),
+  format: (mutableRevision, value) => (mutableRevision.format = toField(value)),
+  text: (mutableRevision, value) =>
+    (mutableRevision.text = String.isEmpty(value) ? Option.none() : Option.some(value)),
+  sha1: (mutableRevision, value) => (mutableRevision.sha1 = toField(value)),
 } satisfies Readonly<Record<string, Setter<MutableRevision>>>;
 
 /** Contributor leaf setters, keyed by element name. */
 const CONTRIBUTOR_SETTERS = {
-  username: (r, v) => (r.contributorUsername = toField(v)),
-  ip: (r, v) => (r.contributorIp = toField(v)),
-  id: (r, v) => (r.contributorId = toInt(v)),
+  username: (mutableRevision, value) => (mutableRevision.contributorUsername = toField(value)),
+  ip: (mutableRevision, value) => (mutableRevision.contributorIp = toField(value)),
+  id: (mutableRevision, value) => (mutableRevision.contributorId = toInt(value)),
 } satisfies Readonly<Record<string, Setter<MutableRevision>>>;
 
 /**
@@ -595,7 +597,7 @@ export class XmlPageReader {
     const { tokens, rest } = tokenizeXml(this.carry + chunk);
     this.carry = rest;
     const out: PageRevisionRecord[] = [];
-    Arr.forEach(tokens, (token) => this.consume(token, out));
+    Array.forEach(tokens, (token) => this.consume(token, out));
     return out;
   }
 
@@ -849,7 +851,7 @@ export const incrementalRecords = <E, R>(
 
 /** Refines a {@link PageRevisionRecord} to a successful {@link PageRevisionHit}. */
 const isRevisionHit = (record: PageRevisionRecord): record is PageRevisionHit =>
-  P.isTagged(record, "revision");
+  Predicate.isTagged(record, "revision");
 
 /**
  * Projects a {@link PageRevisionRecord} stream down to just the successfully

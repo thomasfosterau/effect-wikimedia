@@ -107,7 +107,7 @@ describe("Dumps.decodeWiktextractEntry", () => {
     const first = expectDefined(entry.senses[0], "first sense");
     expect(first.tags).toEqual(["countable"]);
     expect(first.topics).toEqual(["zoology"]);
-    expect(first.synonyms.map((s) => s.word)).toEqual(["puss"]);
+    expect(first.synonyms.map((synonym) => synonym.word)).toEqual(["puss"]);
     const example = expectDefined(first.examples[0], "quotation");
     expect(first.examples).toHaveLength(1);
     expect(example.type).toEqual(Option.some("quotation"));
@@ -127,7 +127,7 @@ describe("Dumps.decodeWiktextractEntry", () => {
     expect(entry.sounds[1]?.mp3Url).toEqual(Option.none());
     expect(entry.forms).toEqual([{ form: "cats", tags: ["plural"] }]);
     expect(entry.synonyms[0]?.source).toEqual(Option.some("Thesaurus:cat"));
-    expect(entry.derived.map((d) => d.word)).toEqual(["catlike"]);
+    expect(entry.derived.map((wiktextractRelated) => wiktextractRelated.word)).toEqual(["catlike"]);
     expect(entry.antonyms).toEqual([]);
     expect(entry.translations[0]).toMatchObject({ word: "Katze", code: Option.some("de") });
   });
@@ -147,7 +147,7 @@ describe("Dumps.wiktextractRecords", () => {
         Dumps.wiktextractRecords,
         Stream.runCollect,
       );
-      expect(records.map((r) => [Struct.get(r, "_tag"), r.line])).toEqual([
+      expect(records.map((record) => [Struct.get(record, "_tag"), record.line])).toEqual([
         ["wiktextract", 1],
         ["error", 3],
         ["error", 4],

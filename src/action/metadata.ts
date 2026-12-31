@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import {
   absentOnApiError,
   lenientField,
@@ -119,7 +119,7 @@ export interface PageMetadata {
 
 /** A URL string, re-validated as `https:` before being trusted, or `None`. */
 export function toHttpsUrl(value?: string): Option.Option<string> {
-  if (value === undefined || Str.isEmpty(value) || value.length > 2000) return Option.none();
+  if (value === undefined || String.isEmpty(value) || value.length > 2000) return Option.none();
   return parseUrl(value).pipe(
     Option.filter((parsed) => parsed.protocol === "https:"),
     Option.map((parsed) => parsed.toString()),
@@ -181,5 +181,6 @@ export const getPageMetadata = Effect.fn("Action.getPageMetadata")(function* (
       retry,
     )
     .pipe(absentOnApiError(MISSING_PAGE_CODES));
+
   return Option.flatMap(response, (found) => normalisePageMetadata(found, validTitle));
 });

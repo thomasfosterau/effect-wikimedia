@@ -31,17 +31,17 @@
  * @module
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 import * as SchemaTransformation from "effect/SchemaTransformation";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import {
   InvalidRequest,
   lenientField,
@@ -66,7 +66,7 @@ export const WDQS_PATH = "/sparql";
  * caller determined to write one.
  */
 export function hasLimitClause(sparql: string): boolean {
-  if (!P.isString(sparql)) return false;
+  if (!Predicate.isString(sparql)) return false;
   // Strip line comments (`#...` to end of line) before scanning.
   const withoutComments = sparql.replace(/#[^\n\r]*/g, "");
   return /\blimit\s+\d+/i.test(withoutComments);
@@ -199,7 +199,7 @@ const XSD_NUMERIC = HashSet.fromIterable(
     "unsignedInt",
     "unsignedShort",
     "unsignedByte",
-  ].map((t) => XSD + t),
+  ].map((text) => XSD + text),
 );
 
 /**
@@ -314,7 +314,7 @@ const MAX_UNKNOWN_TYPE_LENGTH = 200;
 
 /** The raw `value` cut at `MAX_TERM_LENGTH`, or `None` when it is absent. */
 const boundedValue = (value?: string): Option.Option<string> =>
-  Option.map(Option.fromUndefinedOr(value), (v) => v.slice(0, MAX_TERM_LENGTH));
+  Option.map(Option.fromUndefinedOr(value), (text) => text.slice(0, MAX_TERM_LENGTH));
 
 /** Normalises one raw term into the typed {@link SparqlTerm} union; never throws. */
 export function normaliseTerm(raw: RawTerm): SparqlTerm {
@@ -336,22 +336,26 @@ export function normaliseTerm(raw: RawTerm): SparqlTerm {
   }
   return {
     _tag: "unknown",
-    type: Option.map(Option.fromUndefinedOr(type), (t) => t.slice(0, MAX_UNKNOWN_TYPE_LENGTH)),
+    type: Option.map(Option.fromUndefinedOr(type), (text) =>
+      text.slice(0, MAX_UNKNOWN_TYPE_LENGTH),
+    ),
     value,
   };
 }
 
 /** Normalises a SPARQL JSON results envelope into typed {@link SparqlResults}. */
 export function normaliseResults(response: SparqlResultsResponse): SparqlResults {
-  const vars = Arr.getSomes(
-    Arr.map(response.head?.vars ?? [], (v) =>
-      P.isString(v) ? Option.some(v.slice(0, 200)) : Option.none(),
+  const vars = Array.getSomes(
+    Array.map(response.head?.vars ?? [], (value) =>
+      Predicate.isString(value) ? Option.some(value.slice(0, 200)) : Option.none(),
     ),
   );
-  const bindings = Arr.map(response.results?.bindings ?? [], (row): SparqlBinding =>
-    R.map(row, normaliseTerm),
+  const bindings = Array.map(response.results?.bindings ?? [], (row): SparqlBinding =>
+    Record.map(row, normaliseTerm),
   );
-  const answer = P.isBoolean(response.boolean) ? Option.some(response.boolean) : Option.none();
+  const answer = Predicate.isBoolean(response.boolean)
+    ? Option.some(response.boolean)
+    : Option.none();
   return { vars, bindings, boolean: answer };
 }
 
@@ -417,14 +421,17 @@ export const query = Effect.fn("Sparql.query")(function* (
   retry?: RetryOptions,
 ) {
   // A JavaScript caller can pass a non-string, which the error reports as given.
-  if (!P.isString(sparql)) {
-    return yield* new InvalidRequest({ kind: "query", value: String(sparql) });
+  if (!Predicate.isString(sparql)) {
+    return yield* new InvalidRequest({ kind: "query", value: globalThis.String(sparql) });
   }
-  if (Str.isEmpty(sparql.trim())) {
+  if (String.isEmpty(sparql.trim())) {
     return yield* new InvalidRequest({ kind: "query", value: sparql });
   }
   if (sparql.length > MAX_QUERY_LENGTH) {
-    return yield* new InvalidRequest({ kind: "queryLength", value: String(sparql.length) });
+    return yield* new InvalidRequest({
+      kind: "queryLength",
+      value: globalThis.String(sparql.length),
+    });
   }
   if (options?.allowUnbounded !== true && !hasLimitClause(sparql)) {
     return yield* new InvalidRequest({ kind: "missingLimit", value: sparql.slice(0, 120) });
@@ -446,6 +453,7 @@ export const query = Effect.fn("Sparql.query")(function* (
         SparqlResultsResponse,
         retry,
       );
+
   return normaliseResults(response);
 });
 
@@ -581,8 +589,8 @@ export class RowDecodeError extends Schema.TaggedError<
 /** The first variable a decode `issue` points into, if any. */
 const failedVariable = (issue: SchemaIssue.Issue): Option.Option<string> =>
   Match.value(issue).pipe(
-    Match.tag("Pointer", ({ path }) => Option.liftPredicate(path[0], P.isString)),
-    Match.tag("Composite", ({ issues }) => Arr.findFirst(issues, failedVariable)),
+    Match.tag("Pointer", ({ path }) => Option.liftPredicate(path[0], Predicate.isString)),
+    Match.tag("Composite", ({ issues }) => Array.findFirst(issues, failedVariable)),
     Match.tag("Encoding", "Filter", (inner) => failedVariable(inner.issue)),
     Match.orElse(() => Option.none()),
   );

@@ -7,13 +7,13 @@
  * @module Edit
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import {
   ApiErrorFailure,
   InvalidRequest,
@@ -110,7 +110,7 @@ const isBadToken = (error: WikimediaError) =>
   Option.exists(apiCodeOf(error), (code) => code === "badtoken");
 
 const isConflict = (error: WikimediaError) =>
-  Option.exists(apiCodeOf(error), (code) => Arr.contains(CONFLICT_CODES, code));
+  Option.exists(apiCodeOf(error), (code) => Array.contains(CONFLICT_CODES, code));
 
 /**
  * A CSRF token for `host`, fetched as the user in {@link Core.WikimediaAuth}
@@ -131,7 +131,7 @@ export const csrfToken = Effect.fn("Edit.csrfToken")(function* (host: string) {
   );
   const token = Option.filter(
     Option.fromUndefinedOr(answer.query?.tokens?.csrftoken),
-    (value) => Str.isNonEmpty(value) && value !== ANONYMOUS_TOKEN,
+    (value) => String.isNonEmpty(value) && value !== ANONYMOUS_TOKEN,
   );
   return yield* Option.match(token, {
     onNone: () => Effect.fail(apiFailure("notoken", "the wiki returned no CSRF token")),
@@ -242,7 +242,7 @@ export const page = Effect.fn("Edit.page")(function* (
         title: target,
         text: change.text,
         summary: change.summary,
-        baserevid: String(baseRevisionId),
+        baserevid: globalThis.String(baseRevisionId),
         ...(change.minor === true && { minor: "1" }),
         ...(change.bot === true && { bot: "1" }),
         ...(change.tags !== undefined && { tags: change.tags.join("|") }),
@@ -256,6 +256,7 @@ export const page = Effect.fn("Edit.page")(function* (
   if (edit.result !== "Success") {
     return yield* apiFailure("editfailed", `the wiki answered ${edit.result ?? "no result"}`);
   }
+
   const result: EditResult = {
     pageId: toNonNegativeInt(edit.pageid),
     title: sanitiseText(edit.title),
@@ -342,7 +343,7 @@ export const entity = Effect.fn("Edit.entity")(function* (
         id,
         data,
         summary: options.summary,
-        baserevid: String(baseRevisionId),
+        baserevid: globalThis.String(baseRevisionId),
         ...(options.bot === true && { bot: "1" }),
         ...(options.tags !== undefined && { tags: options.tags.join("|") }),
         token: Redacted.value(token),
@@ -351,6 +352,7 @@ export const entity = Effect.fn("Edit.entity")(function* (
       options.retry,
     ),
   ).pipe(conflictAs(id, baseRevisionId));
+
   const edited = answer.entity ?? {};
   const noChange = edited.nochange !== undefined && edited.nochange !== false;
   const result: EditResult = {

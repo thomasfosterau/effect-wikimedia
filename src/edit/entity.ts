@@ -1,8 +1,8 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import type * as Schema from "effect/Schema";
 import { InvalidRequest } from "../core/index.ts";
 import type {
@@ -90,7 +90,7 @@ const unwritable = (detail: string) =>
 
 /** `fields` without the entries whose value is `None`. */
 const present = (fields: Readonly<Record<string, Option.Option<Json>>>): JsonObject =>
-  R.getSomes(fields);
+  Record.getSomes(fields);
 
 /** A {@link DataValue} as Wikibase's `datavalue` JSON. */
 const encodeDataValue: (value: DataValue) => Effect.Effect<Json, InvalidRequest> =
@@ -178,7 +178,7 @@ const encodeSnak = (snak: Snak): Effect.Effect<Json, InvalidRequest> => {
 const encodeSnaks = (snaks: SnaksByProperty) =>
   Effect.map(
     Effect.forEach(
-      R.toEntries(snaks),
+      Record.toEntries(snaks),
       ([property, list]) =>
         Effect.map(
           Effect.forEach(list, encodeSnak, { concurrency: 1 }),
@@ -186,7 +186,7 @@ const encodeSnaks = (snaks: SnaksByProperty) =>
         ),
       { concurrency: 1 },
     ),
-    (entries): Json => R.fromEntries(entries),
+    (entries): Json => Record.fromEntries(entries),
   );
 
 /** A statement as Wikibase's claim JSON, with its `id` when it has one. */
@@ -199,6 +199,7 @@ const encodeStatement = (statement: StatementChange, id: Option.Option<string>) 
       (snaks) => Effect.map(encodeSnaks(snaks), (encoded): Json => ({ snaks: encoded })),
       { concurrency: 1 },
     );
+
     const encoded: Json = {
       ...present({ id }),
       type: "statement",
@@ -212,8 +213,10 @@ const encodeStatement = (statement: StatementChange, id: Option.Option<string>) 
 
 /** Language-keyed terms as Wikibase JSON: each set, and each removed one with `remove`. */
 const encodeTerms = (set: LanguageMap, removed: ReadonlyArray<string>) => ({
-  ...R.map(set, (value, language): Json => ({ language, value })),
-  ...R.fromEntries(Arr.map(removed, (language) => [language, { language, remove: "" }] as const)),
+  ...Record.map(set, (value, language): Json => ({ language, value })),
+  ...Record.fromEntries(
+    Array.map(removed, (language) => [language, { language, remove: "" }] as const),
+  ),
 });
 
 /** One flag's alias entries, each tagged `add` or `remove`. */
@@ -221,14 +224,14 @@ const aliasEntries = (
   byLanguage: Readonly<Record<string, ReadonlyArray<string>>>,
   flag: "add" | "remove",
 ) =>
-  Arr.flatMap(R.toEntries(byLanguage), ([language, values]) =>
-    Arr.map(values, (value) => ({ language, value, [flag]: "" })),
+  Array.flatMap(Record.toEntries(byLanguage), ([language, values]) =>
+    Array.map(values, (value) => ({ language, value, [flag]: "" })),
   );
 
 /** Aliases to add and remove as Wikibase JSON, one list per language. */
 const encodeAliases = (change: AliasChange): JsonObject =>
-  R.map(
-    Arr.groupBy(
+  Record.map(
+    Array.groupBy(
       [...aliasEntries(change.add ?? {}, "add"), ...aliasEntries(change.remove ?? {}, "remove")],
       (alias) => alias.language,
     ),
@@ -254,16 +257,17 @@ export const encodeEntityChange = Effect.fn("Edit.encodeEntityChange")(function*
     (statement) => encodeStatement(statement, Option.some(statement.id)),
     { concurrency: 1 },
   );
-  const removed = Arr.map(change.removeStatements ?? [], (id): Json => ({ id, remove: "" }));
+
+  const removed = Array.map(change.removeStatements ?? [], (id): Json => ({ id, remove: "" }));
   const claims = [...added, ...changed, ...removed];
   const labels = encodeTerms(change.labels ?? {}, change.removeLabels ?? []);
   const descriptions = encodeTerms(change.descriptions ?? {}, change.removeDescriptions ?? []);
   const aliases = encodeAliases(change.aliases ?? {});
   const data: Json = present({
-    labels: R.isEmptyRecord(labels) ? Option.none() : Option.some(labels),
-    descriptions: R.isEmptyRecord(descriptions) ? Option.none() : Option.some(descriptions),
-    aliases: R.isEmptyRecord(aliases) ? Option.none() : Option.some(aliases),
-    claims: Arr.isArrayNonEmpty(claims) ? Option.some(claims) : Option.none(),
+    labels: Record.isEmptyRecord(labels) ? Option.none() : Option.some(labels),
+    descriptions: Record.isEmptyRecord(descriptions) ? Option.none() : Option.some(descriptions),
+    aliases: Record.isEmptyRecord(aliases) ? Option.none() : Option.some(aliases),
+    claims: Array.isArrayNonEmpty(claims) ? Option.some(claims) : Option.none(),
   });
   return data;
 });

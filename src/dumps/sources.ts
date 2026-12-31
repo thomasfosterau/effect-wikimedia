@@ -38,10 +38,10 @@ import { createReadStream } from "node:fs";
 import { compose, Duplex, isReadable, isWritable, Readable } from "node:stream";
 import { ReadableStream as NodeWebReadableStream } from "node:stream/web";
 import { createGunzip } from "node:zlib";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientRequest } from "effect/http";
@@ -66,7 +66,8 @@ export class SourceError extends Schema.TaggedError<
   description: Schema.String,
 }) {}
 
-const describe = (reason: Error | string): string => (P.isString(reason) ? reason : reason.message);
+const describe = (reason: Error | string): string =>
+  Predicate.isString(reason) ? reason : reason.message;
 
 /**
  * Turns an effect-produced web stream back into a Node `Readable`, for a Node
@@ -91,7 +92,7 @@ const sourceError = (reason: Error | string): SourceError =>
 const tryNode = <A>(step: () => A): Effect.Effect<A, SourceError> =>
   Effect.try({
     try: step,
-    catch: (thrown) => sourceError(P.isError(thrown) ? thrown : String(thrown)),
+    catch: (thrown) => sourceError(Predicate.isError(thrown) ? thrown : String(thrown)),
   });
 
 // ── Structural stream types ──────────────────────────────────────────────
@@ -186,9 +187,9 @@ const openStage = (decompressor: Decompressor): Effect.Effect<Duplex, SourceErro
  * both sides, as it reads the stage with `read()` and waits for its `finish`.
  */
 const hasStreamState = (stream: Duplex): boolean =>
-  Arr.every(
+  Array.every(
     ["_readableState", "_writableState"],
-    (key) => P.hasProperty(stream, key) && P.isObjectOrArray(stream[key]),
+    (key) => Predicate.hasProperty(stream, key) && Predicate.isObjectOrArray(stream[key]),
   );
 
 /**
@@ -212,7 +213,7 @@ const attempt = <A>(step: () => A, callback: (error: Error) => void): Option.Opt
   try {
     return Option.some(step());
   } catch (error) {
-    callback(P.isError(error) ? error : new StageError({ message: String(error) }));
+    callback(Predicate.isError(error) ? error : new StageError({ message: String(error) }));
     return Option.none();
   }
 };
@@ -337,7 +338,7 @@ const ignoreLateErrors = (stream: Duplex): void => {
  */
 const destroyReadable = (readable: NodeReadableLike): void => {
   if (readable.destroyed) return;
-  if (P.hasProperty(readable, "on") && P.isFunction(readable.on)) {
+  if (Predicate.hasProperty(readable, "on") && Predicate.isFunction(readable.on)) {
     readable.on("error", () => undefined);
   }
   readable.destroy();
@@ -366,8 +367,12 @@ const CLOSE_WAIT_MS = 1000;
  */
 const destroyAndAwaitClose = (readable: NodeReadableLike): Effect.Effect<void> =>
   Effect.callback<void>((resume) => {
-    const closed = P.hasProperty(readable, "closed") && readable.closed === true;
-    if (closed || !P.hasProperty(readable, "once") || !P.isFunction(readable.once)) {
+    const closed = Predicate.hasProperty(readable, "closed") && readable.closed === true;
+    if (
+      closed ||
+      !Predicate.hasProperty(readable, "once") ||
+      !Predicate.isFunction(readable.once)
+    ) {
       destroyReadable(readable);
       return resume(Effect.void);
     }
@@ -375,7 +380,7 @@ const destroyAndAwaitClose = (readable: NodeReadableLike): Effect.Effect<void> =
     readable.once("close", onClose);
     destroyReadable(readable);
     return Effect.sync(() => {
-      if (P.hasProperty(readable, "off") && P.isFunction(readable.off)) {
+      if (Predicate.hasProperty(readable, "off") && Predicate.isFunction(readable.off)) {
         readable.off("close", onClose);
       }
     });
@@ -457,8 +462,9 @@ const openNodeReadable = (
       // this step and that one), and it is where teardown waits, bounded, for
       // the Readable to close.
       const readable = yield* Effect.acquireRelease(open, (opened) => destroyAndAwaitClose(opened));
+
       return Stream.fromAsyncIterable(destroyOnReturn(readable), (thrown) =>
-        sourceError(P.isError(thrown) ? thrown : String(thrown)),
+        sourceError(Predicate.isError(thrown) ? thrown : String(thrown)),
       );
     }),
   );
@@ -767,6 +773,7 @@ const rangeRequest = (
               new SourceError({ description: `dumps/http-range-failed: ${describe(error)}` }),
           ),
         );
+
       return response.stream.pipe(
         Stream.mapError(
           (error) =>

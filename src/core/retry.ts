@@ -3,7 +3,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { ApiErrorFailure, RequestFailed, type WikimediaError } from "./errors.ts";
@@ -17,7 +17,7 @@ import { sanitiseText } from "./lenient.ts";
  * header.
  */
 export function parseRetryAfterHeader(value?: string): Option.Option<number> {
-  if (!P.isString(value)) return Option.none();
+  if (!Predicate.isString(value)) return Option.none();
   const trimmed = value.trim();
   if (!/^\d+(\.\d+)?$/.test(trimmed)) return Option.none();
   const seconds = Number(trimmed);
@@ -39,10 +39,10 @@ export function parseRetryAfterHeader(value?: string): Option.Option<number> {
  */
 export function detectMaxlagSignal(body: Schema.Json): Option.Option<number> {
   const isMaxlag =
-    P.isObjectOrArray(body) &&
-    P.hasProperty(body, "error") &&
-    P.isObjectOrArray(body.error) &&
-    P.hasProperty(body.error, "code") &&
+    Predicate.isObjectOrArray(body) &&
+    Predicate.hasProperty(body, "error") &&
+    Predicate.isObjectOrArray(body.error) &&
+    Predicate.hasProperty(body.error, "code") &&
     body.error.code === "maxlag";
   return isMaxlag ? Option.some(DEFAULT_MAXLAG_SECONDS) : Option.none();
 }
@@ -66,7 +66,7 @@ export const detectApiError = (body: Schema.Json): Option.Option<ApiErrorFailure
   Option.map(Schema.decodeUnknownOption(ApiErrorEnvelope)(body), ({ error }) =>
     ApiErrorFailure.make({
       code: error.code.slice(0, MAX_ERROR_CODE_LENGTH),
-      info: P.isString(error.info) ? sanitiseText(error.info) : Option.none(),
+      info: Predicate.isString(error.info) ? sanitiseText(error.info) : Option.none(),
     }),
   );
 
@@ -102,7 +102,7 @@ export const absentOnApiError =
       Effect.catchIf(
         (error: E) =>
           error instanceof RequestFailed &&
-          P.isTagged(error.reason, "ApiErrorFailure") &&
+          Predicate.isTagged(error.reason, "ApiErrorFailure") &&
           codes.includes(error.reason.code),
         () => Effect.succeedNone,
       ),
@@ -162,10 +162,11 @@ export const maxlagSchedule = (
   return recurrences.pipe(
     Schedule.while(
       ({ input }) =>
-        P.isTagged(input, "RateLimited") && input.retryAfterSeconds <= options.maxDelaySeconds,
+        Predicate.isTagged(input, "RateLimited") &&
+        input.retryAfterSeconds <= options.maxDelaySeconds,
     ),
     Schedule.modifyDelay(({ input, attempt }) => {
-      const seconds = P.isTagged(input, "RateLimited") ? input.retryAfterSeconds : 0;
+      const seconds = Predicate.isTagged(input, "RateLimited") ? input.retryAfterSeconds : 0;
       return Effect.logDebug("Wikimedia asked this client to wait before retrying").pipe(
         Effect.annotateLogs({ retryAfterSeconds: seconds, attempt }),
         Effect.as(Duration.seconds(seconds)),

@@ -17,7 +17,7 @@
  * @module wikitext/brackets
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import { seek } from "./cursor.ts";
 
@@ -39,10 +39,10 @@ const CLOSE_BRACE_RUN = /\}+/y;
 const OPEN_BRACKET_RUN = /\[+/y;
 const CLOSE_BRACKET_RUN = /\]+/y;
 
-function runPattern(c: number): RegExp {
-  if (c === OPEN_BRACE) return OPEN_BRACE_RUN;
-  if (c === CLOSE_BRACE) return CLOSE_BRACE_RUN;
-  return c === OPEN_BRACKET ? OPEN_BRACKET_RUN : CLOSE_BRACKET_RUN;
+function runPattern(code: number): RegExp {
+  if (code === OPEN_BRACE) return OPEN_BRACE_RUN;
+  if (code === CLOSE_BRACE) return CLOSE_BRACE_RUN;
+  return code === OPEN_BRACKET ? OPEN_BRACKET_RUN : CLOSE_BRACKET_RUN;
 }
 
 /** An unmatched run of two or more `{` or `[`. */
@@ -85,9 +85,9 @@ export function matchBrackets(src: string, extensionTagEnd: (at: number) => numb
 /** The scan in {@link BracketMatcher.run} stops at no character; it runs to the end. */
 const never = (): boolean => false;
 
-/** Handles the character at `i` and moves on to the next one the matcher acts on. */
-const nextConstruct = (matcher: BracketMatcher, i: number): number =>
-  matcher.nextSpecial(matcher.step(i));
+/** Handles the character at `index` and moves on to the next one the matcher acts on. */
+const nextConstruct = (matcher: BracketMatcher, index: number): number =>
+  matcher.nextSpecial(matcher.step(index));
 
 const noneOpen = (matcher: BracketMatcher): boolean => matcher.noneOpen();
 
@@ -120,46 +120,47 @@ class BracketMatcher {
     return this.ends;
   }
 
-  /** The first index at or after `i` holding a character {@link step} acts on, or the end of `src`. */
-  nextSpecial(i: number): number {
-    SPECIAL.lastIndex = i;
+  /** The first index at or after `index` holding a character {@link step} acts on, or the end of `src`. */
+  nextSpecial(index: number): number {
+    SPECIAL.lastIndex = index;
     return SPECIAL.test(this.src) ? SPECIAL.lastIndex - 1 : this.src.length;
   }
 
-  /** Handles the character at `i`; returns where to continue. */
-  step(i: number): number {
-    const c = this.src.charCodeAt(i);
-    if (c === OPEN_BRACE || c === OPEN_BRACKET) return this.openRun(i);
-    if (c === CLOSE_BRACE) return this.closeRun(i, OPEN_BRACE);
-    if (c === CLOSE_BRACKET) return this.closeRun(i, OPEN_BRACKET);
-    return c === LESS_THAN ? this.opaque(i) : i + 1;
+  /** Handles the character at `index`; returns where to continue. */
+  step(index: number): number {
+    const code = this.src.charCodeAt(index);
+    if (code === OPEN_BRACE || code === OPEN_BRACKET) return this.openRun(index);
+    if (code === CLOSE_BRACE) return this.closeRun(index, OPEN_BRACE);
+    if (code === CLOSE_BRACKET) return this.closeRun(index, OPEN_BRACKET);
+    return code === LESS_THAN ? this.opaque(index) : index + 1;
   }
 
-  /** End of the run of the bracket character at `i`. */
-  private runEnd(i: number): number {
-    const run = runPattern(this.src.charCodeAt(i));
-    run.lastIndex = i;
+  /** End of the run of the bracket character at `index`. */
+  private runEnd(index: number): number {
+    const run = runPattern(this.src.charCodeAt(index));
+    run.lastIndex = index;
     run.test(this.src);
     return run.lastIndex;
   }
 
-  private openRun(i: number): number {
-    const end = this.runEnd(i);
-    if (end - i >= 2) this.push({ char: this.src.charCodeAt(i), pos: i, count: end - i });
+  private openRun(index: number): number {
+    const end = this.runEnd(index);
+    if (end - index >= 2)
+      this.push({ char: this.src.charCodeAt(index), pos: index, count: end - index });
     return end;
   }
 
   /**
-   * Matches the closing run at `i` against open runs, 2 or 3 characters at a
+   * Matches the closing run at `index` against open runs, 2 or 3 characters at a
    * time, until fewer than 2 closers are left or no run of its kind is open;
    * the leftover closers are literal. The run is measured once, so a long run
    * costs time linear in its length.
    */
-  private closeRun(i: number, openChar: number): number {
-    const end = this.runEnd(i);
+  private closeRun(index: number, openChar: number): number {
+    const end = this.runEnd(index);
     this.closing = { char: openChar, end };
     // A match takes two closers or three, so none starts at `end - 1`.
-    seek(this, i, end - 1, noneOpen, matchOnce);
+    seek(this, index, end - 1, noneOpen, matchOnce);
     return end;
   }
 
@@ -184,17 +185,19 @@ class BracketMatcher {
     return this.openCount(this.closing.char) <= 0;
   }
 
-  /** Steps over a closed comment or an extension tag at `i`, recording its end. */
-  private opaque(i: number): number {
-    const end = this.src.startsWith("<!--", i) ? this.commentEnd(i) : this.extensionTagEnd(i);
-    if (end < 0) return i + 1;
-    this.ends[i] = end;
+  /** Steps over a closed comment or an extension tag at `index`, recording its end. */
+  private opaque(index: number): number {
+    const end = this.src.startsWith("<!--", index)
+      ? this.commentEnd(index)
+      : this.extensionTagEnd(index);
+    if (end < 0) return index + 1;
+    this.ends[index] = end;
     return end;
   }
 
-  private commentEnd(i: number): number {
+  private commentEnd(index: number): number {
     if (!this.commentsClose) return -1;
-    const close = this.src.indexOf("-->", i + 4);
+    const close = this.src.indexOf("-->", index + 4);
     if (close < 0) {
       this.commentsClose = false;
       return -1;
@@ -208,14 +211,14 @@ class BracketMatcher {
    */
   private dropAbove(openChar: number): void {
     if (this.top().char === openChar) return;
-    const nearest = Arr.findLastIndex(this.stack, (piece) => piece.char === openChar);
+    const nearest = Array.findLastIndex(this.stack, (piece) => piece.char === openChar);
     const dropped = this.stack.splice(Option.getOrElse(nearest, () => -1) + 1);
-    Arr.forEach(dropped, (piece) => this.adjustOpen(piece.char, -1));
+    Array.forEach(dropped, (piece) => this.adjustOpen(piece.char, -1));
   }
 
   /** The innermost open run; every caller runs while one is open. */
   private top(): Piece {
-    return Arr.getUnsafe(this.stack, this.stack.length - 1);
+    return Array.getUnsafe(this.stack, this.stack.length - 1);
   }
 
   /** How many runs opened by `char` (an ASCII code) are open. */

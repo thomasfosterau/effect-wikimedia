@@ -10,10 +10,10 @@
  * @module wikitext/paragraphs
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as Str from "effect/String";
+import * as Predicate from "effect/Predicate";
+import * as String from "effect/String";
 import type { Node, Span } from "./ast.ts";
 import { isText, type Line, linesOf, textAt } from "./lines.ts";
 import { type Fragment, type StripToTextOptions, stripToText } from "./query.ts";
@@ -38,19 +38,22 @@ const BLOCK_LINE = /^(?:[*#:;]|-{4}| )/;
 
 /** Whether a line has nothing but whitespace. */
 const isBlank = (line: Line): boolean =>
-  Arr.every(line.pieces, (node) => isText(node) && Str.isEmpty(node.text.trim()));
+  Array.every(line.pieces, (node) => isText(node) && String.isEmpty(node.text.trim()));
 
 /** Whether a line is block-level: it opens with a block marker, or holds a table or heading. */
 const isBlock = (line: Line): boolean =>
-  Option.exists(Arr.head(line.pieces), (first) => isText(first) && BLOCK_LINE.test(first.text)) ||
-  Arr.some(line.pieces, (node) => P.isTagged(node, "Table") || P.isTagged(node, "Heading"));
+  Option.exists(Array.head(line.pieces), (first) => isText(first) && BLOCK_LINE.test(first.text)) ||
+  Array.some(
+    line.pieces,
+    (node) => Predicate.isTagged(node, "Table") || Predicate.isTagged(node, "Heading"),
+  );
 
 /** A run of prose lines as a paragraph, the newline between each pair as a text node. */
 function paragraphOf(lines: readonly [Line, ...Line[]], options?: StripToTextOptions): Paragraph {
   const first = lines[0];
-  const last = Arr.lastNonEmpty(lines);
-  const nodes = Arr.flatMap(lines, (line, i) =>
-    i === 0 ? line.pieces : [textAt(lines[i - 1]?.end ?? line.start, "\n"), ...line.pieces],
+  const last = Array.lastNonEmpty(lines);
+  const nodes = Array.flatMap(lines, (line, index) =>
+    index === 0 ? line.pieces : [textAt(lines[index - 1]?.end ?? line.start, "\n"), ...line.pieces],
   );
   return {
     nodes,
@@ -69,15 +72,15 @@ function paragraphOf(lines: readonly [Line, ...Line[]], options?: StripToTextOpt
  * `Section.nodes`, and for a table cell's, its content. Pure and total.
  */
 export function paragraphs(input: Fragment, options?: StripToTextOptions): readonly Paragraph[] {
-  const nodes = P.isTagged(input, "Document") ? input.children : input;
+  const nodes = Predicate.isTagged(input, "Document") ? input.children : input;
   const runs: Line[][] = [[]];
-  Arr.forEach(linesOf(nodes), (line) => {
+  Array.forEach(linesOf(nodes), (line) => {
     if (isBlank(line) || isBlock(line)) runs.push([]);
     else runs.at(-1)?.push(line);
   });
-  return Arr.getSomes(
-    Arr.map(runs, (run) =>
-      Arr.isArrayNonEmpty(run) ? Option.some(paragraphOf(run, options)) : Option.none(),
+  return Array.getSomes(
+    Array.map(runs, (run) =>
+      Array.isArrayNonEmpty(run) ? Option.some(paragraphOf(run, options)) : Option.none(),
     ),
   );
 }

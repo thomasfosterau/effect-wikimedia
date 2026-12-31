@@ -12,7 +12,7 @@ import { describe, expect } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { Core, Wikidata } from "../src/index.ts";
 import { expectDefined } from "./helpers/narrow.ts";
@@ -26,6 +26,7 @@ const rest = provideLayer(Wikidata.layerRest);
 /** Serves the REST Q42 fixture at every URL, recording what was requested. */
 const restStub = Effect.fnUntraced(function* () {
   const body = yield* readFixtureJson("wikidata-rest-q42.json");
+
   return stubClient(() => ({ body }));
 });
 
@@ -45,7 +46,7 @@ const reasonOf = (error: Core.WikimediaError) => {
 /** An item without P9999, whose datatype neither API knows, so its raw shape differs by design. */
 const known = (item: Wikidata.WikidataItem) => ({
   ...item,
-  claims: R.remove(item.claims, "P9999"),
+  claims: Record.remove(item.claims, "P9999"),
 });
 
 /** Runs `read` on the REST layer and checks it fails as unsupported, sending nothing. */
@@ -68,7 +69,9 @@ layer(NodeServices.layer)("Wikidata.layerRest", (it) => {
       const { urls, provideClient } = yield* restStub();
       const item = yield* Wikidata.getEntity(HOST, "Q42").pipe(provideClient, rest);
       expect(urls).toEqual([`https://${HOST}/w/rest.php/wikibase/v1/entities/items/Q42`]);
-      expect(Option.map(item, (q) => q.labels.en)).toEqual(Option.some("Douglas Adams"));
+      expect(Option.map(item, (wikidataItem) => wikidataItem.labels.en)).toEqual(
+        Option.some("Douglas Adams"),
+      );
     }),
   );
 
@@ -81,7 +84,7 @@ layer(NodeServices.layer)("Wikidata.layerRest", (it) => {
       );
       const fromAction = expectDefined(Option.getOrUndefined(yield* actionQ42()), "Action Q42");
       expect(known(fromRest)).toEqual(known(fromAction));
-      expect(R.has(fromRest.claims, "P9999")).toBe(true);
+      expect(Record.has(fromRest.claims, "P9999")).toBe(true);
     }),
   );
 
@@ -92,7 +95,9 @@ layer(NodeServices.layer)("Wikidata.layerRest", (it) => {
       }));
       const property = yield* Wikidata.getEntity(HOST, "P31").pipe(provideClient, rest);
       expect(urls).toEqual([`https://${HOST}/w/rest.php/wikibase/v1/entities/properties/P31`]);
-      expect(Option.map(property, (p) => p.labels.en)).toEqual(Option.some("instance of"));
+      expect(Option.map(property, (wikidataItem) => wikidataItem.labels.en)).toEqual(
+        Option.some("instance of"),
+      );
     }),
   );
 
@@ -144,7 +149,7 @@ layer(NodeServices.layer)("Wikidata.layerRest", (it) => {
       );
       expect(item.labels).toEqual({ en: "universe" });
       expect(item.aliases).toEqual({ en: ["cosmos"] });
-      expect(R.keys(item.sitelinks)).toEqual(["enwiki"]);
+      expect(Record.keys(item.sitelinks)).toEqual(["enwiki"]);
       const statements = expectDefined(item.claims.P31, "P31");
       expect(statements).toHaveLength(1);
       expect(statements[0]?.qualifiers).toEqual({});

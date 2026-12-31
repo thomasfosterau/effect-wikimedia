@@ -1,7 +1,7 @@
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import {
   type EntityId,
   type EntityValueId,
@@ -43,14 +43,14 @@ export function sanitiseText(value?: Schema.Json): Option.Option<string> {
 
 /** A finite number passed through untouched, or `None`. */
 export function toFiniteNumber(value?: Schema.Json): Option.Option<number> {
-  return P.isNumber(value) && Number.isFinite(value) ? Option.some(value) : Option.none();
+  return Predicate.isNumber(value) && Number.isFinite(value) ? Option.some(value) : Option.none();
 }
 
 /** A short raw string (calendar / globe / unit IRI, amount), trimmed and bounded, or `None`. */
 export function toBoundedString(value?: Schema.Json, max = 2000): Option.Option<string> {
-  if (!P.isString(value)) return Option.none();
+  if (!Predicate.isString(value)) return Option.none();
   const trimmed = value.trim();
-  return Str.isEmpty(trimmed) ? Option.none() : Option.some(trimmed.slice(0, max));
+  return String.isEmpty(trimmed) ? Option.none() : Option.some(trimmed.slice(0, max));
 }
 
 /** A reference to another entity (`wikibase-entityid`) — an item, property, or lexeme. */

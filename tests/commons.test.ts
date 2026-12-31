@@ -11,7 +11,7 @@ import { assertInstanceOf } from "@effect/vitest/utils";
 import { assert, describe, expect } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import { Commons, Core } from "../src/index.ts";
 import { stubClient } from "./helpers/client.ts";
 
@@ -367,7 +367,7 @@ const commonsRoutes = (request: Request): Core.WikimediaTestResponse => {
       body: {
         query: {
           normalized,
-          pages: R.fromEntries(
+          pages: Record.fromEntries(
             titles.map((title, index) => {
               if (title === "File:Missing.jpg") return [`-${index + 1}`, { title, missing: "" }];
               const pageid = title.startsWith("File:Bare") ? 2 : Number(title.slice(5, -4)) + 100;
@@ -381,7 +381,7 @@ const commonsRoutes = (request: Request): Core.WikimediaTestResponse => {
   const ids = (params.get("ids") ?? "").split("|");
   return {
     body: {
-      entities: R.fromEntries(
+      entities: Record.fromEntries(
         ids.map((id) =>
           id === "M2"
             ? [id, { id, missing: "" }]
@@ -436,8 +436,8 @@ describe("Commons.getStructuredData", () => {
       const found = yield* Commons.getStructuredDataMany(["Bare_file.jpg", "9.jpg"]).pipe(
         provideClient,
       );
-      expect(R.keys(found)).toEqual(expect.arrayContaining(["9.jpg", "Bare_file.jpg"]));
-      expect(R.keys(found)).toHaveLength(2);
+      expect(Record.keys(found)).toEqual(expect.arrayContaining(["9.jpg", "Bare_file.jpg"]));
+      expect(Record.keys(found)).toHaveLength(2);
       expect(found["Bare_file.jpg"]?.id).toBe("M2");
     }),
   );
@@ -447,7 +447,7 @@ describe("Commons.getStructuredData", () => {
       const { urls, provideClient } = stubClient(commonsRoutes);
       const filenames = Array.from({ length: 120 }, (_, index) => `${index + 1}.jpg`);
       const found = yield* Commons.getStructuredDataMany(filenames).pipe(provideClient);
-      expect(R.keys(found)).toHaveLength(120);
+      expect(Record.keys(found)).toHaveLength(120);
       expect(found["120.jpg"]?.id).toBe("M220");
       expect(urls.filter((url) => url.includes("action=wbgetentities"))).toHaveLength(3);
     }),

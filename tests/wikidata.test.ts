@@ -9,16 +9,16 @@
  */
 
 import * as Struct from "effect/Struct";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { it, layer } from "@effect/vitest";
 import { assertInstanceOf } from "@effect/vitest/utils";
 import { describe, expect } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { Core, Wikidata } from "../src/index.ts";
 import { expectDefined } from "./helpers/narrow.ts";
@@ -33,7 +33,7 @@ const stubWikidata = (handler: (url: URL) => Schema.Json) =>
 
 /** Narrows a snak to its value snak, or fails the test. */
 const valueOf = (snak?: Wikidata.Snak): Wikidata.DataValue => {
-  if (!P.isTagged(snak, "value"))
+  if (!Predicate.isTagged(snak, "value"))
     return expect.unreachable(
       `expected a value snak, got ${snak === undefined ? "nothing" : Struct.get(snak, "_tag")}`,
     );
@@ -45,8 +45,9 @@ const dataValueOfKind = <K extends Wikidata.DataValue["_tag"]>(
   value: Wikidata.DataValue,
   tag: K,
 ): Extract<Wikidata.DataValue, { _tag: K }> => {
-  const isKind = (v: Wikidata.DataValue): v is Extract<Wikidata.DataValue, { _tag: K }> =>
-    P.isTagged(v, tag);
+  const isKind = (
+    dataValue: Wikidata.DataValue,
+  ): dataValue is Extract<Wikidata.DataValue, { _tag: K }> => Predicate.isTagged(dataValue, tag);
   if (!isKind(value))
     return expect.unreachable(`expected ${tag}, got ${Struct.get(value, "_tag")}`);
   return value;
@@ -95,7 +96,12 @@ describe("Wikidata id parsers", () => {
 
 /** `count` sitelinks keyed `site0wiki`, `site1wiki`, …, each with a title. */
 const numberedSitelinks = (count: number) =>
-  R.fromEntries(Array.from({ length: count }, (_, i) => [`site${i}wiki`, { title: `Page ${i}` }]));
+  Record.fromEntries(
+    globalThis.Array.from({ length: count }, (_, index) => [
+      `site${index}wiki`,
+      { title: `Page ${index}` },
+    ]),
+  );
 
 describe("Wikidata sitelink caps", () => {
   const cap = Wikidata.MAX_SITELINKS;
@@ -105,7 +111,7 @@ describe("Wikidata sitelink caps", () => {
     const entities = Wikidata.normaliseEntities({
       entities: { Q1: { id: "Q1", sitelinks: numberedSitelinks(cap + 5) } },
     });
-    const keys = R.keys(entities.Q1?.sitelinks ?? {});
+    const keys = Record.keys(entities.Q1?.sitelinks ?? {});
     expect(keys).toHaveLength(cap);
     expect(keys[0]).toBe("site0wiki");
     expect(keys.at(-1)).toBe(`site${cap - 1}wiki`);
@@ -116,13 +122,16 @@ describe("Wikidata sitelink caps", () => {
       id: "Q1",
       sitelinks: { untitledwiki: { site: "untitledwiki" }, ...numberedSitelinks(cap) },
     });
-    const keys = R.keys(item.sitelinks);
+    const keys = Record.keys(item.sitelinks);
     expect(keys).toHaveLength(cap);
     expect(keys).not.toContain("untitledwiki");
   });
 
   it("keeps at most MAX_LIST_ENTRIES valid badges per sitelink, the first in order", () => {
-    const badges = ["not-an-item", ...Array.from({ length: badgeCap + 5 }, (_, i) => `Q${i + 1}`)];
+    const badges = [
+      "not-an-item",
+      ...globalThis.Array.from({ length: badgeCap + 5 }, (_, index) => `Q${index + 1}`),
+    ];
     const item = decoded({
       id: "Q1",
       sitelinks: { enwiki: { site: "enwiki", title: "Page", badges } },
@@ -246,22 +255,22 @@ describe("Wikidata maps keyed by a response's __proto__", () => {
   it.each(["labels", "descriptions", "aliases", "sitelinks"] as const)(
     "drops the key from %s, keeping the map's prototype and its other entries",
     (map) => {
-      const value: R.ReadonlyRecord<string, string | readonly string[] | Wikidata.Sitelink> =
+      const value: Record.ReadonlyRecord<string, string | readonly string[] | Wikidata.Sitelink> =
         item[map];
       expect(Object.getPrototypeOf(value)).toBe(Object.prototype);
-      expect(R.keys(value)).toEqual([map === "sitelinks" ? "enwiki" : "en"]);
+      expect(Record.keys(value)).toEqual([map === "sitelinks" ? "enwiki" : "en"]);
       expect(value["title"]).toBeUndefined();
       expect(value["value"]).toBeUndefined();
     },
   );
 
   it("does not count the key towards MAX_SITELINKS", () => {
-    const sitelinks = Arr.makeBy(
+    const sitelinks = Array.makeBy(
       Wikidata.MAX_SITELINKS,
-      (i) => `"site${i}wiki":{"title":"P${i}"}`,
+      (index) => `"site${index}wiki":{"title":"P${index}"}`,
     ).join(",");
     const raw = parseJson(`{"id":"Q1","sitelinks":{"__proto__":{"title":"Proto"},${sitelinks}}}`);
-    const keys = R.keys(decoded(raw).sitelinks);
+    const keys = Record.keys(decoded(raw).sitelinks);
     expect(keys).toHaveLength(Wikidata.MAX_SITELINKS);
     expect(keys.at(-1)).toBe(`site${Wikidata.MAX_SITELINKS - 1}wiki`);
   });
@@ -272,7 +281,7 @@ describe("Wikidata maps keyed by a response's __proto__", () => {
     );
     const entities = Wikidata.normaliseEntities(response);
     expect(Object.getPrototypeOf(entities["Q1"]?.sitelinks)).toBe(Object.prototype);
-    expect(R.keys(entities["Q1"]?.sitelinks ?? {})).toEqual([]);
+    expect(Record.keys(entities["Q1"]?.sitelinks ?? {})).toEqual([]);
   });
 });
 
@@ -281,6 +290,7 @@ describe("Wikidata maps keyed by a response's __proto__", () => {
 /** Stubs Wikidata to serve the recorded fixture, returning the requested URLs and the client provider. */
 const loadFixtureStub = Effect.fnUntraced(function* () {
   const fixture = yield* readFixtureJson("wikidata-q42.json");
+
   const { urls, provideClient } = stubWikidata(() => fixture);
   return { urls, provideClient };
 });
@@ -438,16 +448,16 @@ describe("Wikidata.getEntities — batching", () => {
 
   it.effect("chunks a >50-id request into batches of at most 50 and merges the results", () =>
     Effect.gen(function* () {
-      const ids = Array.from({ length: 60 }, (_, i) => `Q${i + 1}`);
+      const ids = globalThis.Array.from({ length: 60 }, (_, index) => `Q${index + 1}`);
       // Echo each requested id as a minimal present entity.
       const { urls, provideClient } = stubWikidata((url) => {
         const requested = (url.searchParams.get("ids") ?? "").split("|").filter(Boolean);
         return {
-          entities: R.fromEntries(Arr.map(requested, (id) => [id, { id, type: "item" }])),
+          entities: Record.fromEntries(Array.map(requested, (id) => [id, { id, type: "item" }])),
         };
       });
       const result = yield* Wikidata.getEntities("www.wikidata.org", ids).pipe(provideClient);
-      expect(R.keys(result)).toHaveLength(60);
+      expect(Record.keys(result)).toHaveLength(60);
       expect(result.Q1?.id).toBe("Q1");
       expect(result.Q60?.id).toBe("Q60");
       // 60 ids → two requests (50 + 10).
@@ -474,21 +484,25 @@ describe("Wikidata.getEntities — batching", () => {
     Effect.gen(function* () {
       const { urls, provideClient } = stubWikidata((url) => {
         const requested = (url.searchParams.get("ids") ?? "").split("|");
-        return Arr.contains(requested, "L999999999")
+        return Array.contains(requested, "L999999999")
           ? {
               error: {
                 code: "no-such-entity",
                 info: 'Could not find an entity with the ID "L999999999".',
               },
             }
-          : { entities: R.fromEntries(Arr.map(requested, (id) => [id, { id, type: "item" }])) };
+          : {
+              entities: Record.fromEntries(
+                Array.map(requested, (id) => [id, { id, type: "item" }]),
+              ),
+            };
       });
       const result = yield* Wikidata.getEntities("www.wikidata.org", [
         "Q1",
         "L999999999",
         "Q2",
       ]).pipe(provideClient);
-      expect(Arr.sort(R.keys(result), Order.String)).toEqual(["Q1", "Q2"]);
+      expect(Array.sort(Record.keys(result), Order.String)).toEqual(["Q1", "Q2"]);
       expect(requestedIds(urls)).toEqual([
         ["Q1", "L999999999", "Q2"],
         ["Q1"],
@@ -519,12 +533,14 @@ describe("Wikidata.getEntities — batching", () => {
 const echoEntities = () =>
   stubWikidata((url) => {
     const requested = (url.searchParams.get("ids") ?? "").split("|").filter(Boolean);
-    return { entities: R.fromEntries(Arr.map(requested, (id) => [id, { id, type: "item" }])) };
+    return {
+      entities: Record.fromEntries(Array.map(requested, (id) => [id, { id, type: "item" }])),
+    };
   });
 
 /** The `ids` parameter of each recorded request, split. */
 const requestedIds = (urls: readonly string[]) =>
-  Arr.map(urls, (url) => (new URL(url).searchParams.get("ids") ?? "").split("|"));
+  Array.map(urls, (url) => (new URL(url).searchParams.get("ids") ?? "").split("|"));
 
 describe("Wikidata.getEntity — batching", () => {
   it.effect("sends concurrent lookups as one request, each id once", () =>
@@ -536,11 +552,11 @@ describe("Wikidata.getEntity — batching", () => {
         { concurrency: "unbounded" },
       ).pipe(provideClient);
       expect(
-        Arr.map(
+        Array.map(
           items,
           Option.map((item) => item.id),
         ),
-      ).toEqual(Arr.map(["Q1", "Q2", "Q3", "Q1"], Option.some));
+      ).toEqual(Array.map(["Q1", "Q2", "Q3", "Q1"], Option.some));
       expect(requestedIds(urls)).toEqual([["Q1", "Q2", "Q3"]]);
     }),
   );
@@ -548,12 +564,12 @@ describe("Wikidata.getEntity — batching", () => {
   it.effect("sends at most 50 ids per request", () =>
     Effect.gen(function* () {
       const { urls, provideClient } = echoEntities();
-      const ids = Array.from({ length: 60 }, (_, i) => `Q${i + 1}`);
+      const ids = globalThis.Array.from({ length: 60 }, (_, index) => `Q${index + 1}`);
       yield* Effect.forEach(ids, (id) => Wikidata.getEntity("www.wikidata.org", id), {
         concurrency: "unbounded",
         discard: true,
       }).pipe(provideClient);
-      expect(Arr.map(requestedIds(urls), (group) => group.length)).toEqual([50, 10]);
+      expect(Array.map(requestedIds(urls), (group) => group.length)).toEqual([50, 10]);
     }),
   );
 
@@ -609,7 +625,7 @@ describe("Wikidata.getEntity — batching", () => {
         (id) => Effect.flip(Wikidata.getEntity("www.wikidata.org", id)),
         { concurrency: "unbounded" },
       ).pipe(provideClient);
-      expect(Arr.every(errors, P.isTagged("RequestFailed"))).toBe(true);
+      expect(Array.every(errors, Predicate.isTagged("RequestFailed"))).toBe(true);
       expect(urls).toHaveLength(1);
     }),
   );

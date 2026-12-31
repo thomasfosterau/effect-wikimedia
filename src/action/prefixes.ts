@@ -1,7 +1,7 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { lenientField, type RetryOptions, sanitiseText, WikimediaClient } from "../core/index.ts";
 import { actionRequest } from "./internal.ts";
@@ -92,7 +92,9 @@ type SiteinfoInterwiki = typeof SiteInterwiki.Type;
  */
 export function normaliseHiddenLinkPrefixes(response: SiteinfoResponse): readonly string[] {
   const query = response.query;
-  const namespaces = R.values(query?.namespaces ?? {}).filter((ns) => isHiddenLinkNamespace(ns.id));
+  const namespaces = Record.values(query?.namespaces ?? {}).filter((ns) =>
+    isHiddenLinkNamespace(ns.id),
+  );
   const aliases = (query?.namespacealiases ?? []).filter((alias) =>
     isHiddenLinkNamespace(alias.id),
   );
@@ -101,8 +103,8 @@ export function normaliseHiddenLinkPrefixes(response: SiteinfoResponse): readonl
     ...aliases.map((alias) => alias["*"]),
     ...(query?.interwikimap ?? []).filter(isInterlanguage).map((iw) => iw.prefix),
   ];
-  return Arr.take(
-    Arr.dedupe(Arr.getSomes(Arr.map(candidates, linkPrefix))),
+  return Array.take(
+    Array.dedupe(Array.getSomes(Array.map(candidates, linkPrefix))),
     MAX_HIDDEN_LINK_PREFIXES,
   );
 }
@@ -141,5 +143,6 @@ export const getHiddenLinkPrefixes = Effect.fn("Action.getHiddenLinkPrefixes")(f
     SiteinfoResponse,
     retry,
   );
+
   return normaliseHiddenLinkPrefixes(response);
 });

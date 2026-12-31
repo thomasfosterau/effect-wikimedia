@@ -9,11 +9,11 @@
  * @module wikitext/citations
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as Str from "effect/String";
+import * as Predicate from "effect/Predicate";
+import * as String from "effect/String";
 import type { Document, Node, Tag, Template } from "./ast.ts";
 import { parse } from "./parse.ts";
 import { filter, findTemplates, normaliseTemplateName, templateName } from "./query.ts";
@@ -66,13 +66,15 @@ export interface CitationsOptions {
 function attribute(raw: string, key: "name" | "group"): Option.Option<string> {
   const match = new RegExp(`\\s${key}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s/>]+))`, "i").exec(raw);
   return Option.filter(
-    Option.map(Option.fromNullOr(match), (m) => (m[1] ?? m[2] ?? m[3] ?? "").trim()),
-    Str.isNonEmpty,
+    Option.map(Option.fromNullOr(match), (value) =>
+      (value[1] ?? value[2] ?? value[3] ?? "").trim(),
+    ),
+    String.isNonEmpty,
   );
 }
 
 const isRef = (node: Node): node is Tag =>
-  P.isTagged(node, "Tag") && node.name === "ref" && !node.closing;
+  Predicate.isTagged(node, "Tag") && node.name === "ref" && !node.closing;
 
 const isCitationTemplate =
   (extra: HashSet.HashSet<string>) =>
@@ -91,32 +93,32 @@ const isCitationTemplate =
  */
 export function citations(doc: Document, options?: CitationsOptions): readonly Citation[] {
   const extra = HashSet.fromIterable(
-    Arr.map(Arr.fromIterable(options?.names ?? []), normaliseTemplateName),
+    Array.map(Array.fromIterable(options?.names ?? []), normaliseTemplateName),
   );
   const isCite = isCitationTemplate(extra);
-  const refs = Arr.filter(filter(doc, isRef), isRef);
-  const parsed = Arr.map(refs, (ref) => {
+  const refs = Array.filter(filter(doc, isRef), isRef);
+  const parsed = Array.map(refs, (ref) => {
     const name = attribute(ref.raw, "name");
     const group = attribute(ref.raw, "group");
     const body = Option.map(
-      Option.filter(ref.rawContent, (content) => Str.isNonEmpty(content.trim())),
+      Option.filter(ref.rawContent, (content) => String.isNonEmpty(content.trim())),
       (content) => parse(content, { offset: ref.span.start + ref.raw.length }),
     );
     return { ref, name, group, body, reuse: Option.isSome(name) && Option.isNone(body) };
   });
-  const keyOf = (c: (typeof parsed)[number]): string =>
-    `${Option.getOrElse(c.group, () => "")}\u0000${Option.getOrElse(c.name, () => "")}`;
-  return Arr.map(parsed, (c) => ({
-    ...c,
-    definition: c.reuse
-      ? Arr.findFirstIndex(
+  const keyOf = (current: (typeof parsed)[number]): string =>
+    `${Option.getOrElse(current.group, () => "")}\u0000${Option.getOrElse(current.name, () => "")}`;
+  return Array.map(parsed, (current) => ({
+    ...current,
+    definition: current.reuse
+      ? Array.findFirstIndex(
           parsed,
-          (d) => !d.reuse && Option.isSome(d.name) && keyOf(d) === keyOf(c),
+          (data) => !data.reuse && Option.isSome(data.name) && keyOf(data) === keyOf(current),
         )
       : Option.none(),
-    templates: Option.match(c.body, {
+    templates: Option.match(current.body, {
       onNone: () => [],
-      onSome: (body) => Arr.filter(findTemplates(body), isCite),
+      onSome: (body) => Array.filter(findTemplates(body), isCite),
     }),
   }));
 }

@@ -13,11 +13,11 @@
  * @module reconciliation/normalise
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import type * as Action from "../action/index.ts";
 import type * as Wikidata from "../wikidata/index.ts";
@@ -80,8 +80,8 @@ export function hitToCandidate(hit: Wikidata.SearchHit): readonly WikidataCandid
  * and capped at {@link MAX_CANDIDATES}.
  */
 export function dedupedQids(hits: readonly Action.SearchResult[]): readonly string[] {
-  return Arr.take(
-    Arr.dedupe(Arr.filterMap(hits, (hit) => present(normaliseQid(hit.title)))),
+  return Array.take(
+    Array.dedupe(Array.filterMap(hits, (hit) => present(normaliseQid(hit.title)))),
     MAX_CANDIDATES,
   );
 }
@@ -93,9 +93,11 @@ function present<A>(value: Option.Option<A>): Result.Result<A, void> {
 
 /** The validated `wikibase-entityid` targets of a P31 (`instance of`) statement list, capped. */
 function instanceOfQids(item: Wikidata.WikidataItem): readonly string[] {
-  return Arr.take(
-    Arr.filterMap(statementValues(item, "P31"), (value) =>
-      P.isTagged(value, "wikibase-entityid") ? present(normaliseQid(value.id)) : Result.failVoid,
+  return Array.take(
+    Array.filterMap(statementValues(item, "P31"), (value) =>
+      Predicate.isTagged(value, "wikibase-entityid")
+        ? present(normaliseQid(value.id))
+        : Result.failVoid,
     ),
     MAX_INSTANCE_OF,
   );
@@ -148,7 +150,7 @@ function statementValues(
   item: Wikidata.WikidataItem,
   property: string,
 ): readonly Wikidata.DataValue[] {
-  return Arr.map(rankedValues(item, property), ([value]) => value);
+  return Array.map(rankedValues(item, property), ([value]) => value);
 }
 
 /**
@@ -161,23 +163,26 @@ function statementValues(
  * the format yields no fact.
  */
 function identifierFacts(item: Wikidata.WikidataItem): IdentifierFact[] {
-  const facts = Arr.flatMap(R.toEntries(EXTERNAL_ID_AUTHORITIES), ([property, scheme]) =>
-    Arr.filterMap(statementValues(item, property), (value): Result.Result<IdentifierFact, void> => {
-      if (!P.isTagged(value, "external-id")) return Result.failVoid;
-      return present(
-        Option.flatMap(normaliseExternalIdValue(value.value), (validated) =>
-          Option.map(scheme.iri(validated), (iri): IdentifierFact => ({
-            _tag: "Identifier",
-            property,
-            authority: scheme.authority,
-            value: validated,
-            iri,
-          })),
-        ),
-      );
-    }),
+  const facts = Array.flatMap(Record.toEntries(EXTERNAL_ID_AUTHORITIES), ([property, scheme]) =>
+    Array.filterMap(
+      statementValues(item, property),
+      (value): Result.Result<IdentifierFact, void> => {
+        if (!Predicate.isTagged(value, "external-id")) return Result.failVoid;
+        return present(
+          Option.flatMap(normaliseExternalIdValue(value.value), (validated) =>
+            Option.map(scheme.iri(validated), (iri): IdentifierFact => ({
+              _tag: "Identifier",
+              property,
+              authority: scheme.authority,
+              value: validated,
+              iri,
+            })),
+          ),
+        );
+      },
+    ),
   );
-  return Arr.take(facts, MAX_SAME_AS);
+  return Array.take(facts, MAX_SAME_AS);
 }
 
 /** Wikibase's precision code when it is an integer in its 0–14 range. */
@@ -208,9 +213,9 @@ function timeCalendar(
  * its calendar model mapped to a calendar, and the property's English label.
  */
 function dateFacts(item: Wikidata.WikidataItem): DateFact[] {
-  const facts = Arr.flatMap(R.toEntries(DATE_PROPERTIES), ([property, label]) =>
-    Arr.filterMap(statementValues(item, property), (value): Result.Result<DateFact, void> => {
-      if (!P.isTagged(value, "time")) return Result.failVoid;
+  const facts = Array.flatMap(Record.toEntries(DATE_PROPERTIES), ([property, label]) =>
+    Array.filterMap(statementValues(item, property), (value): Result.Result<DateFact, void> => {
+      if (!Predicate.isTagged(value, "time")) return Result.failVoid;
       return present(
         Option.map(normaliseTimeValue(value.time), (time): DateFact => ({
           _tag: "Date",
@@ -224,7 +229,7 @@ function dateFacts(item: Wikidata.WikidataItem): DateFact[] {
       );
     }),
   );
-  return Arr.take(facts, MAX_DATES);
+  return Array.take(facts, MAX_DATES);
 }
 
 /**
@@ -236,9 +241,9 @@ function dateFacts(item: Wikidata.WikidataItem): DateFact[] {
  * a consumer has already stored.
  */
 function imageFacts(item: Wikidata.WikidataItem): ImageFact[] {
-  const facts = Arr.flatMap(IMAGE_PROPERTIES, (property) =>
-    Arr.filterMap(statementValues(item, property), (value): Result.Result<ImageFact, void> => {
-      if (!P.isTagged(value, "string")) return Result.failVoid;
+  const facts = Array.flatMap(IMAGE_PROPERTIES, (property) =>
+    Array.filterMap(statementValues(item, property), (value): Result.Result<ImageFact, void> => {
+      if (!Predicate.isTagged(value, "string")) return Result.failVoid;
       // Fields spelled out, not spread: a field the helper gains must not
       // reach `ImageFact` at runtime, where no type check would see it.
       return present(
@@ -251,7 +256,7 @@ function imageFacts(item: Wikidata.WikidataItem): ImageFact[] {
       );
     }),
   );
-  return Arr.take(facts, MAX_IMAGES);
+  return Array.take(facts, MAX_IMAGES);
 }
 
 /**
@@ -288,15 +293,15 @@ export function normaliseTerms(item: Wikidata.WikidataItem, language: string): W
     language,
     label: sanitiseCandidateText(item.labels[language]),
     description: sanitiseCandidateText(item.descriptions[language]),
-    aliases: Arr.take(
-      Arr.dedupe(
-        Arr.filterMap(item.aliases[language] ?? [], (alias) =>
+    aliases: Array.take(
+      Array.dedupe(
+        Array.filterMap(item.aliases[language] ?? [], (alias) =>
           present(sanitiseCandidateText(alias)),
         ),
       ),
       MAX_ALIASES,
     ),
-    sitelinks: Arr.filterMap(R.values(item.sitelinks), (sitelink) =>
+    sitelinks: Array.filterMap(Record.values(item.sitelinks), (sitelink) =>
       /^[a-z0-9_]{1,40}$/.test(sitelink.site)
         ? present(
             Option.map(sanitiseCandidateText(sitelink.title), (title): WikidataSitelink => ({
@@ -316,8 +321,8 @@ function rankedValues(
   item: Wikidata.WikidataItem,
   property: string,
 ): ReadonlyArray<readonly [Wikidata.DataValue, "preferred" | "normal", Option.Option<string>]> {
-  return Arr.filterMap(item.claims[property] ?? [], ({ rank, mainsnak }) =>
-    P.isTagged(mainsnak, "value") && rank !== "deprecated"
+  return Array.filterMap(item.claims[property] ?? [], ({ rank, mainsnak }) =>
+    Predicate.isTagged(mainsnak, "value") && rank !== "deprecated"
       ? Result.succeed([mainsnak.value, rank, mainsnak.datatype] as const)
       : Result.failVoid,
   );
@@ -330,9 +335,11 @@ function rankedValues(
  * id is skipped.
  */
 export function itemValues(item: Wikidata.WikidataItem, property: string): readonly string[] {
-  return Arr.dedupe(
-    Arr.filterMap(rankedValues(item, property), ([value]) =>
-      P.isTagged(value, "wikibase-entityid") ? present(normaliseQid(value.id)) : Result.failVoid,
+  return Array.dedupe(
+    Array.filterMap(rankedValues(item, property), ([value]) =>
+      Predicate.isTagged(value, "wikibase-entityid")
+        ? present(normaliseQid(value.id))
+        : Result.failVoid,
     ),
   );
 }
@@ -354,7 +361,7 @@ function decimalOf(raw: string): Option.Option<string> {
 
 /** A finite number in `[-limit, limit]`. */
 function inRange(value: Option.Option<number>, limit: number): Option.Option<number> {
-  return Option.filter(value, (n) => Math.abs(n) <= limit);
+  return Option.filter(value, (count) => Math.abs(count) <= limit);
 }
 
 /**
@@ -455,9 +462,9 @@ export function statementFacts(
   item: Wikidata.WikidataItem,
   properties: readonly string[],
 ): readonly StatementFact[] {
-  return Arr.flatMap(properties, (property) =>
-    Arr.take(
-      Arr.filterMap(rankedValues(item, property), ([value, rank, datatype]) =>
+  return Array.flatMap(properties, (property) =>
+    Array.take(
+      Array.filterMap(rankedValues(item, property), ([value, rank, datatype]) =>
         present(statementFact(property, rank, datatype, value)),
       ),
       MAX_FACTS_PER_PROPERTY,

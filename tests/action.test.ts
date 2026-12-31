@@ -11,11 +11,11 @@ import { nth } from "./helpers/narrow.ts";
 import { it } from "@effect/vitest";
 import { assertInstanceOf } from "@effect/vitest/utils";
 import { describe, expect } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
-import * as Str from "effect/String";
+import * as Record from "effect/Record";
+import * as String from "effect/String";
 import * as TestClock from "effect/testing/TestClock";
 import { Action, Core, Wikitext } from "../src/index.ts";
 import { stubClient } from "./helpers/client.ts";
@@ -634,7 +634,7 @@ describe("Action.getRedirectAliases", () => {
   );
 
   it("caps the list at MAX_REDIRECT_ALIASES", () => {
-    const aliases = Arr.makeBy(Action.MAX_REDIRECT_ALIASES + 10, (i) => `#R${i}`);
+    const aliases = Array.makeBy(Action.MAX_REDIRECT_ALIASES + 10, (index) => `#R${index}`);
     expect(
       Action.normaliseRedirectAliases({ query: { magicwords: [{ name: "redirect", aliases }] } }),
     ).toHaveLength(Action.MAX_REDIRECT_ALIASES);
@@ -754,8 +754,8 @@ describe("Action.getHiddenLinkPrefixes", () => {
   );
 
   it("caps the list at MAX_HIDDEN_LINK_PREFIXES", () => {
-    const interwikimap = Arr.makeBy(Action.MAX_HIDDEN_LINK_PREFIXES + 10, (i) => ({
-      prefix: `l${i}`,
+    const interwikimap = Array.makeBy(Action.MAX_HIDDEN_LINK_PREFIXES + 10, (index) => ({
+      prefix: `l${index}`,
       language: "L",
     }));
     expect(Action.normaliseHiddenLinkPrefixes({ query: { interwikimap } })).toHaveLength(
@@ -894,7 +894,7 @@ describe("Action.SiteTextConfigCache", () => {
         Effect.fnUntraced(function* (settings) {
           return yield* Effect.all(
             [
-              ...Arr.replicate(settings.getHiddenLinkPrefixes("de.wikipedia.org"), 5),
+              ...Array.replicate(settings.getHiddenLinkPrefixes("de.wikipedia.org"), 5),
               settings.getHiddenLinkPrefixes("fr.wikipedia.org"),
             ],
             { concurrency: "unbounded" },
@@ -903,9 +903,9 @@ describe("Action.SiteTextConfigCache", () => {
       );
       expect(results).toHaveLength(6);
       expect(
-        Arr.sort(
+        Array.sort(
           urls.map((url) => new URL(url).host),
-          Str.Order,
+          String.Order,
         ),
       ).toEqual(["de.wikipedia.org", "fr.wikipedia.org"]);
     }),
@@ -1026,11 +1026,14 @@ const articlesBody = (
   query: {
     normalized: titles
       .filter((title) => title.includes("_"))
-      .map((title) => ({ from: title, to: Str.replaceAll("_", " ")(title) })),
-    pages: R.fromEntries(
-      Arr.map(titles, (sent, index) => {
-        const title = Str.replaceAll("_", " ")(sent);
-        return [String(index + 1), { pageid: index + 1, title, ...fields(title) }] as const;
+      .map((title) => ({ from: title, to: String.replaceAll("_", " ")(title) })),
+    pages: Record.fromEntries(
+      Array.map(titles, (sent, index) => {
+        const title = String.replaceAll("_", " ")(sent);
+        return [
+          globalThis.String(index + 1),
+          { pageid: index + 1, title, ...fields(title) },
+        ] as const;
       }),
     ),
   },
@@ -1098,7 +1101,7 @@ describe("Action.getLeadExtract, concurrently", () => {
           extract: `About ${title}.`,
         })),
       }));
-      const titles = Arr.makeBy(21, (index) => `Page ${index}`);
+      const titles = Array.makeBy(21, (index) => `Page ${index}`);
       const leads = yield* Effect.forEach(
         titles,
         (title) => Action.getLeadExtract("en.wikipedia.org", title),

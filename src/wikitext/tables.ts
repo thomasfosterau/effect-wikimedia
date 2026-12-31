@@ -8,12 +8,12 @@
  * @module wikitext/tables
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as HashMap from "effect/HashMap";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import type { Table, TableCell } from "./ast.ts";
 import { type StripToTextOptions, stripToText } from "./query.ts";
 
@@ -79,8 +79,8 @@ export function tableGrid(table: Table): readonly (readonly GridCell[])[] {
   const slots = MutableHashMap.empty<string, GridCell>();
   const freeFrom = (row: number, column: number): number =>
     MutableHashMap.has(slots, key(row, column)) ? freeFrom(row, column + 1) : column;
-  Arr.forEach(table.rows, (tableRow, row) => {
-    Arr.reduce(tableRow.cells, 0, (next, cell) => {
+  Array.forEach(table.rows, (tableRow, row) => {
+    Array.reduce(tableRow.cells, 0, (next, cell) => {
       const column = freeFrom(row, next);
       const colspan = Math.min(
         Math.max(
@@ -91,8 +91,8 @@ export function tableGrid(table: Table): readonly (readonly GridCell[])[] {
       );
       const asked = Option.getOrElse(spanAttribute(cell.attrs, "rowspan"), () => 1);
       const rowspan = Math.min(asked === 0 ? rows - row : Math.min(asked, MAX_ROWSPAN), rows - row);
-      Arr.forEach(Arr.range(0, Math.max(rowspan, 1) - 1), (dr) =>
-        Arr.forEach(Arr.range(0, colspan - 1), (dc) => {
+      Array.forEach(Array.range(0, Math.max(rowspan, 1) - 1), (dr) =>
+        Array.forEach(Array.range(0, colspan - 1), (dc) => {
           const at = key(row + dr, column + dc);
           if (MutableHashMap.has(slots, at)) return;
           MutableHashMap.set(slots, at, {
@@ -106,11 +106,11 @@ export function tableGrid(table: Table): readonly (readonly GridCell[])[] {
       return column + colspan;
     });
   });
-  const all = Arr.fromIterable(MutableHashMap.values(slots));
+  const all = Array.fromIterable(MutableHashMap.values(slots));
   if (rows === 0) return [];
-  return Arr.makeBy(rows, (row) =>
-    Arr.sort(
-      Arr.filter(all, (slot) => slot.row === row),
+  return Array.makeBy(rows, (row) =>
+    Array.sort(
+      Array.filter(all, (slot) => slot.row === row),
       byColumn,
     ),
   );
@@ -124,7 +124,7 @@ const byColumn: Order.Order<GridCell> = Order.mapInput(
 /** A header cell's text as a key: its plain text, trimmed, or the 1-based column number when that is empty. */
 const columnKey = (slot: GridCell, options?: StripToTextOptions): string => {
   const text = stripToText(slot.cell.content, options).trim();
-  return Str.isEmpty(text) ? String(slot.column + 1) : text;
+  return String.isEmpty(text) ? globalThis.String(slot.column + 1) : text;
 };
 
 /**
@@ -140,31 +140,33 @@ const columnKey = (slot: GridCell, options?: StripToTextOptions): string => {
  */
 export function tableRecords(table: Table, options?: StripToTextOptions): readonly TableRecord[] {
   const grid = tableGrid(table);
-  const headerAt = Arr.findFirstIndex(
+  const headerAt = Array.findFirstIndex(
     grid,
-    (row) => Arr.isReadonlyArrayNonEmpty(row) && Arr.every(row, (slot) => slot.cell.header),
+    (row) => Array.isReadonlyArrayNonEmpty(row) && Array.every(row, (slot) => slot.cell.header),
   );
   const keys = Option.match(headerAt, {
     onNone: () => HashMap.empty<number, string>(),
     onSome: (at) =>
       HashMap.fromIterable(
-        Arr.map(grid[at] ?? [], (slot) => [slot.column, columnKey(slot, options)] as const),
+        Array.map(grid[at] ?? [], (slot) => [slot.column, columnKey(slot, options)] as const),
       ),
   });
   const body = Option.match(headerAt, { onNone: () => grid, onSome: (at) => grid.slice(at + 1) });
-  return Arr.map(body, (row) => ({
+  return Array.map(body, (row) => ({
     fields: HashMap.fromIterable(
-      Arr.map(
+      Array.map(
         row,
         (slot) =>
           [
-            Option.getOrElse(HashMap.get(keys, slot.column), () => String(slot.column + 1)),
+            Option.getOrElse(HashMap.get(keys, slot.column), () =>
+              globalThis.String(slot.column + 1),
+            ),
             slot.cell,
           ] as const,
       ),
     ),
     rowHeader: Option.filter(
-      Option.map(Arr.head(row), (slot) => slot.cell),
+      Option.map(Array.head(row), (slot) => slot.cell),
       (cell) => cell.header,
     ),
   }));

@@ -225,6 +225,7 @@ export class EnterpriseClient extends Context.Service<
               ),
             );
             const response = yield* Effect.flatMap(follow(first, 0), classify);
+
             return Stream.mapError(response.stream, transport);
           }).pipe(Effect.withSpan("EnterpriseClient.download", { attributes: { path } })),
         );

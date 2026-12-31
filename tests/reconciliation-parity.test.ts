@@ -6,10 +6,10 @@
  * @module tests/reconciliation-parity
  */
 
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { layer } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -32,6 +32,7 @@ const decodeQ42 = Effect.fnUntraced(function* () {
   const entities = Wikidata.normaliseEntities(response);
   const item = entities.Q42;
   if (item === undefined) return yield* new FixtureEntityMissing({ id: "Q42" });
+
   return item;
 });
 
@@ -48,14 +49,14 @@ interface NeutralFact {
 // An extraction-era parity fixture: it does not track `src/reconciliation`'s
 // `EXTERNAL_ID_AUTHORITIES` (which validates and encodes each value).
 const EXTERNAL_ID_AUTHORITIES = {
-  P214: { authority: "viaf", iri: (v: string) => `https://viaf.org/viaf/${v}` },
-  P496: { authority: "orcid", iri: (v: string) => `https://orcid.org/${v}` },
-} satisfies R.ReadonlyRecord<string, { authority: string; iri: (v: string) => string }>;
+  P214: { authority: "viaf", iri: (value: string) => `https://viaf.org/viaf/${value}` },
+  P496: { authority: "orcid", iri: (value: string) => `https://orcid.org/${value}` },
+} satisfies Record.ReadonlyRecord<string, { authority: string; iri: (v: string) => string }>;
 
 const DATE_PROPERTIES = {
   P569: "date of birth",
   P570: "date of death",
-} satisfies R.ReadonlyRecord<string, string>;
+} satisfies Record.ReadonlyRecord<string, string>;
 
 const IMAGE_PROPERTIES = ["P18"];
 
@@ -68,10 +69,11 @@ function firstValue<K extends Wikidata.DataValue["_tag"]>(
   tag: K,
 ): readonly Extract<Wikidata.DataValue, { _tag: K }>[] {
   const snak = item.claims[property]?.[0]?.mainsnak;
-  if (!P.isTagged(snak, "value")) return [];
-  const isKind = (v: Wikidata.DataValue): v is Extract<Wikidata.DataValue, { _tag: K }> =>
-    P.isTagged(v, tag);
-  return Arr.filter([snak.value], isKind);
+  if (!Predicate.isTagged(snak, "value")) return [];
+  const isKind = (
+    dataValue: Wikidata.DataValue,
+  ): dataValue is Extract<Wikidata.DataValue, { _tag: K }> => Predicate.isTagged(dataValue, tag);
+  return Array.filter([snak.value], isKind);
 }
 
 /** The QID self-link — the canonical Wikidata correspondence. */
@@ -87,7 +89,7 @@ function qidSelfLink(item: Wikidata.WikidataItem): NeutralFact {
 
 /** `sameAs` facts — one per allowlisted external-id statement. */
 function sameAsFacts(item: Wikidata.WikidataItem): NeutralFact[] {
-  return R.toEntries(EXTERNAL_ID_AUTHORITIES).flatMap(([property, scheme]) => {
+  return Record.toEntries(EXTERNAL_ID_AUTHORITIES).flatMap(([property, scheme]) => {
     return firstValue(item, property, "external-id").map((value): NeutralFact => ({
       authority: scheme.authority,
       externalId: value.value,
@@ -100,7 +102,7 @@ function sameAsFacts(item: Wikidata.WikidataItem): NeutralFact[] {
 
 /** Date facts — the time member, `+`-stripped like the reconciliation normaliser. */
 function dateFacts(item: Wikidata.WikidataItem): NeutralFact[] {
-  return R.toEntries(DATE_PROPERTIES).flatMap(([property, label]) => {
+  return Record.toEntries(DATE_PROPERTIES).flatMap(([property, label]) => {
     return firstValue(item, property, "time").map((value): NeutralFact => ({
       authority: "wikidata",
       externalId: value.time.replace(/^\+/, ""),

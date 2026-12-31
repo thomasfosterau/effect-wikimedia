@@ -9,7 +9,7 @@
  */
 
 import * as Struct from "effect/Struct";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { it, layer } from "@effect/vitest";
 import { assertInstanceOf } from "@effect/vitest/utils";
 import { describe, expect } from "vite-plus/test";
@@ -33,7 +33,7 @@ const SELECT = "SELECT ?item WHERE { ?item wdt:P31 wd:Q5 } LIMIT 10";
 
 /** Narrows a term to a literal, or fails the test. */
 const asLiteral = (term?: Sparql.SparqlTerm): Extract<Sparql.SparqlTerm, { _tag: "literal" }> => {
-  if (!P.isTagged(term, "literal"))
+  if (!Predicate.isTagged(term, "literal"))
     return expect.unreachable(
       `expected a literal, got ${term === undefined ? "nothing" : Struct.get(term, "_tag")}`,
     );
@@ -45,6 +45,7 @@ const decodeFixture = () =>
   Effect.gen(function* () {
     const { provideClient } = stubWdqs(yield* fixture);
     const results = yield* Sparql.query(SELECT).pipe(provideClient);
+
     return { results, first: results.bindings[0], second: results.bindings[1] };
   });
 

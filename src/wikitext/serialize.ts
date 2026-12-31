@@ -41,7 +41,7 @@ const serializeByTag: (node: Node) => string = Match.type<Node>().pipe(
     Argument: (node) =>
       `{{{${serializeNodes(node.name)}${Option.match(node.default, {
         onNone: () => "",
-        onSome: (d) => `|${serializeNodes(d)}`,
+        onSome: (nodes) => `|${serializeNodes(nodes)}`,
       })}}}}`,
     Wikilink: (node) =>
       `[[${serializeNodes(node.target)}${node.segments
@@ -105,8 +105,8 @@ export function serialize(doc: Document): string {
 function serializeParams(params: readonly Param[]): string {
   return params
     .map(
-      (p) =>
-        `|${Option.match(p.name, { onNone: () => "", onSome: (name) => `${serializeNodes(name)}=` })}${serializeNodes(p.value)}`,
+      (param) =>
+        `|${Option.match(param.name, { onNone: () => "", onSome: (name) => `${serializeNodes(name)}=` })}${serializeNodes(param.value)}`,
     )
     .join("");
 }

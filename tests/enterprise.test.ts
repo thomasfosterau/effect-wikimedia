@@ -12,7 +12,7 @@ import { describe, expect } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -45,10 +45,10 @@ const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
 
 const json = (body: Json, status = 200) => Response.json(body, { status });
 
-const tokens = (n: number) => ({
-  id_token: `id-${n}`,
-  access_token: `access-${n}`,
-  refresh_token: `refresh-${n}`,
+const tokens = (count: number) => ({
+  id_token: `id-${count}`,
+  access_token: `access-${count}`,
+  refresh_token: `refresh-${count}`,
   expires_in: 86_400,
 });
 
@@ -114,7 +114,8 @@ const stub = (
       Layer.sync(Enterprise.RequestsPerSecond)(() => options.perSecond ?? Number.POSITIVE_INFINITY),
     ),
   );
-  const apiCalls = () => sent.filter((s) => hostOf(s.url) === "api.enterprise.wikimedia.com");
+  const apiCalls = () =>
+    sent.filter((state) => hostOf(state.url) === "api.enterprise.wikimedia.com");
   return { sent, apiCalls, counts: auth.counts, provide: provideLayer(layer) };
 };
 
@@ -144,7 +145,7 @@ describe("Enterprise authentication", () => {
       const [login] = server.sent;
       expect(login?.url).toBe("https://auth.enterprise.wikimedia.com/v1/login");
       expect(login?.body).toEqual({ username: "ada", password: "hunter2" });
-      expect(server.apiCalls().map((s) => s.headers.get("authorization"))).toEqual([
+      expect(server.apiCalls().map((apiCall) => apiCall.headers.get("authorization"))).toEqual([
         "Bearer access-1",
         "Bearer access-1",
       ]);
@@ -167,9 +168,9 @@ describe("Enterprise authentication", () => {
       );
       expect(server.counts.login).toBe(2);
       expect(server.counts.refresh).toBe(1);
-      const refresh = server.sent.find((s) => s.url.endsWith("/v1/token-refresh"));
+      const refresh = server.sent.find((sent) => sent.url.endsWith("/v1/token-refresh"));
       expect(refresh?.body).toEqual({ username: "ada", refresh_token: "refresh-1" });
-      expect(server.apiCalls().map((s) => s.headers.get("authorization"))).toEqual([
+      expect(server.apiCalls().map((apiCall) => apiCall.headers.get("authorization"))).toEqual([
         "Bearer access-1",
         "Bearer refreshed-1",
         "Bearer access-2",
@@ -290,11 +291,9 @@ describe("Enterprise requests", () => {
         ],
         { concurrency: 1 },
       );
-      expect(failures.map((e) => e instanceof Core.InvalidRequest && e.kind)).toEqual([
-        "limit",
-        "identifier",
-        "identifier",
-      ]);
+      expect(
+        failures.map((failure) => failure instanceof Core.InvalidRequest && failure.kind),
+      ).toEqual(["limit", "identifier", "identifier"]);
       expect(server.apiCalls()).toEqual([]);
     }),
   );
@@ -311,10 +310,10 @@ describe("Enterprise lookups", () => {
       expect(call?.url).toBe("https://api.enterprise.wikimedia.com/v2/articles/Red_squirrel");
       expect(found?.name).toEqual(Option.some("Red squirrel"));
       expect(found?.project).toEqual(Option.some("enwiki"));
-      expect(Option.map(found?.version ?? Option.none(), (v) => v.identifier)).toEqual(
-        Option.some(1001),
-      );
-      expect(found?.categories.map((c) => c.name)).toEqual(["Category:Rodents"]);
+      expect(
+        Option.map(found?.version ?? Option.none(), (revision) => revision.identifier),
+      ).toEqual(Option.some(1001));
+      expect(found?.categories.map((category) => category.name)).toEqual(["Category:Rodents"]);
       expect(Option.isSome(found?.dateModified ?? Option.none())).toBe(true);
     }),
   );
@@ -382,14 +381,14 @@ describe("Enterprise lookups", () => {
         ),
       );
       const [projects, snapshot, chunks, missing] = result;
-      expect(projects.map((p) => [p.identifier, p.language])).toEqual([
+      expect(projects.map((project) => [project.identifier, project.language])).toEqual([
         ["enwiki", Option.some("en")],
       ]);
       expect(Option.map(snapshot, (found) => found.chunks)).toEqual(
         Option.some(["enwiki_namespace_0_chunk_0", "enwiki_namespace_0_chunk_1"]),
       );
       expect(Option.flatMap(snapshot, (found) => found.sizeMegabytes)).toEqual(Option.some(1234.5));
-      expect(chunks.map((c) => c.identifier)).toEqual(["enwiki_namespace_0_chunk_0"]);
+      expect(chunks.map((chunk) => chunk.identifier)).toEqual(["enwiki_namespace_0_chunk_0"]);
       expect(missing).toEqual(Option.none());
     }),
   );
@@ -425,7 +424,7 @@ const snapshotArchive = (files: ReadonlyArray<readonly [string, string]>) =>
       new Response(
         new Blob([
           tarHeader("articles/", 0, "5"),
-          ...Arr.flatMap(files, tarEntry),
+          ...Array.flatMap(files, tarEntry),
           new Uint8Array(1024),
         ])
           .stream()
@@ -438,11 +437,14 @@ const snapshotArchive = (files: ReadonlyArray<readonly [string, string]>) =>
 const inPieces = (bytes: Uint8Array, size: number) =>
   Stream.toReadableStream(
     Stream.fromIterable(
-      Arr.makeBy(Math.ceil(bytes.length / size), (i) => bytes.slice(i * size, (i + 1) * size)),
+      Array.makeBy(Math.ceil(bytes.length / size), (index) =>
+        bytes.slice(index * size, (index + 1) * size),
+      ),
     ),
   );
 
-const ndjson = (...rows: ReadonlyArray<Json>) => Arr.map(rows, (row) => encodeJson(row)).join("\n");
+const ndjson = (...rows: ReadonlyArray<Json>) =>
+  Array.map(rows, (row) => encodeJson(row)).join("\n");
 
 describe("Enterprise snapshot downloads", () => {
   const presigned = "https://storage.example.org/enwiki.tar.gz?signature=x";
@@ -461,12 +463,12 @@ describe("Enterprise snapshot downloads", () => {
       const articles = yield* server.provide(
         Stream.runCollect(Enterprise.downloadSnapshot("enwiki_namespace_0")),
       );
-      expect(articles.map((a) => Option.getOrNull(a.name))).toEqual([
+      expect(articles.map((value) => Option.getOrNull(value.name))).toEqual([
         "Squirrel",
         "Chipmunk",
         "Marmot",
       ]);
-      const [first, second] = server.sent.filter((s) => !isAuth(s.url));
+      const [first, second] = server.sent.filter((sent) => !isAuth(sent.url));
       expect(first?.url).toBe(
         "https://api.enterprise.wikimedia.com/v2/snapshots/enwiki_namespace_0/download",
       );
@@ -582,9 +584,11 @@ describe("Enterprise failures and full records", () => {
           { concurrency: 1 },
         ),
       );
-      expect(Option.map(found, (p) => p.code)).toEqual(Option.some(Option.some("wiki")));
+      expect(Option.map(found, (project) => project.code)).toEqual(
+        Option.some(Option.some("wiki")),
+      );
       expect(missing).toEqual(Option.none());
-      expect(list.map((s) => s.identifier)).toEqual(["enwiki_namespace_0"]);
+      expect(list.map((snapshot) => snapshot.identifier)).toEqual(["enwiki_namespace_0"]);
     }),
   );
 
@@ -635,7 +639,7 @@ describe("Enterprise failures and full records", () => {
           ),
         { concurrency: 1 },
       );
-      expect(details.map((e) => e instanceof Core.AuthFailed && e.detail)).toEqual([
+      expect(details.map((detail) => detail instanceof Core.AuthFailed && detail.detail)).toEqual([
         "/v1/login was unreachable",
         "/v1/login answered with no JSON",
         "/v1/login answered in an unexpected shape",

@@ -12,12 +12,12 @@
  * @module reconciliation/candidate
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import type * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import type * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import { normaliseTitle, normaliseWikimediaHost } from "../core/index.ts";
 
 /**
@@ -87,7 +87,7 @@ export function sanitiseCandidateText(value?: string): Option.Option<string> {
 function collapseAndClamp(max: number, value?: string): Option.Option<string> {
   if (value === undefined) return Option.none();
   const collapsed = value.replace(/\s+/g, " ").trim();
-  return Str.isEmpty(collapsed) ? Option.none() : Option.some(collapsed.slice(0, max));
+  return String.isEmpty(collapsed) ? Option.none() : Option.some(collapsed.slice(0, max));
 }
 
 /**
@@ -99,8 +99,8 @@ function collapseAndClamp(max: number, value?: string): Option.Option<string> {
  */
 function trimmedToken(raw: string): Option.Option<string> {
   const trimmed = raw.trim();
-  if (Str.isEmpty(trimmed) || trimmed.length > 256) return Option.none();
-  const hasControl = Arr.some(Arr.fromIterable(trimmed), (char) => {
+  if (String.isEmpty(trimmed) || trimmed.length > 256) return Option.none();
+  const hasControl = Array.some(Array.fromIterable(trimmed), (char) => {
     const code = char.charCodeAt(0);
     return code < 0x20 || code === 0x7f;
   });
@@ -335,7 +335,7 @@ const externalIdAuthority = (
 ): ExternalIdAuthority => ({
   authority,
   iri: (value) =>
-    P.isString(value) && format.test(value)
+    Predicate.isString(value) && format.test(value)
       ? Option.some(template(encodeURIComponent(canonical(value))))
       : Option.none(),
 });
@@ -364,37 +364,37 @@ const externalIdAuthority = (
  * Wikidata's spaced form (`0000 0001 2103 2683`) and the compact form; its
  * IRI always uses the compact form.
  */
-export const EXTERNAL_ID_AUTHORITIES: R.ReadonlyRecord<string, ExternalIdAuthority> = {
+export const EXTERNAL_ID_AUTHORITIES: Record.ReadonlyRecord<string, ExternalIdAuthority> = {
   P214: externalIdAuthority(
     "viaf",
     /^[1-9]\d(?:\d{0,7}|\d{17,20})$/,
-    (v) => `https://viaf.org/viaf/${v}`,
+    (value) => `https://viaf.org/viaf/${value}`,
   ),
   P213: externalIdAuthority(
     "isni",
     /^0000(?: \d{4} \d{4} \d{3}|\d{11})[\dX]$/,
-    (v) => `https://isni.org/isni/${v}`,
-    (v) => v.replaceAll(" ", ""),
+    (value) => `https://isni.org/isni/${value}`,
+    (value) => value.replaceAll(" ", ""),
   ),
   P496: externalIdAuthority(
     "orcid",
     /^0000-000[1-9]-\d{4}-\d{3}[\dX]$/,
-    (v) => `https://orcid.org/${v}`,
+    (value) => `https://orcid.org/${value}`,
   ),
   P244: externalIdAuthority(
     "lccn",
     /^[a-z]{1,3}(?:\d{8}|\d{10})$/,
-    (v) => `https://id.loc.gov/authorities/names/${v}`,
+    (value) => `https://id.loc.gov/authorities/names/${value}`,
   ),
   P227: externalIdAuthority(
     "gnd",
     /^(?:1[012]?\d{7}[\dX]|[47]\d{6}-\d|[1-9]\d{0,7}-[\dX]|3\d{7}[\dX])$/,
-    (v) => `https://d-nb.info/gnd/${v}`,
+    (value) => `https://d-nb.info/gnd/${value}`,
   ),
   P268: externalIdAuthority(
     "bnf",
     /^\d{8}[\dbcdfghjkmnpqrstvwxz]$/,
-    (v) => `https://catalogue.bnf.fr/ark:/12148/cb${v}`,
+    (value) => `https://catalogue.bnf.fr/ark:/12148/cb${value}`,
   ),
 };
 
@@ -402,7 +402,7 @@ export const EXTERNAL_ID_AUTHORITIES: R.ReadonlyRecord<string, ExternalIdAuthori
  * Wikidata properties whose value is a calendar date we lift as a
  * {@link DateFact}, mapped to the English label reported as its `label`.
  */
-export const DATE_PROPERTIES: R.ReadonlyRecord<string, string> = {
+export const DATE_PROPERTIES: Record.ReadonlyRecord<string, string> = {
   P569: "date of birth",
   P570: "date of death",
   P571: "inception",

@@ -17,7 +17,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import type { PlatformError } from "effect/PlatformError";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 /** The absolute path of `tests/fixtures/<name>`, for APIs that open a file by path. */
@@ -52,6 +52,7 @@ export const readFixtureNames = Effect.fn("readFixtureNames")(function* (suffix:
   const path = yield* Path.Path;
   const dir = yield* path.fromFileUrl(new URL("../fixtures/", import.meta.url));
   const names = yield* fs.readDirectory(dir);
+
   return names.filter((name) => name.endsWith(suffix));
 });
 
@@ -75,6 +76,7 @@ export class TempDir extends Context.Service<
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const dir = yield* fs.makeTempDirectoryScoped({ prefix });
+
         return { join: (name: string): string => path.join(dir, name) };
       }),
     );
@@ -90,7 +92,7 @@ export const writeTestFile = (
   data: string | Uint8Array,
 ): Effect.Effect<void, PlatformError, FileSystem.FileSystem> =>
   FileSystem.FileSystem.use((fs) =>
-    P.isString(data) ? fs.writeFileString(path, data) : fs.writeFile(path, data),
+    Predicate.isString(data) ? fs.writeFileString(path, data) : fs.writeFile(path, data),
   );
 
 /**

@@ -10,10 +10,10 @@
  * @module wikitext/lists
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as Str from "effect/String";
+import * as Predicate from "effect/Predicate";
+import * as String from "effect/String";
 import type { Node, Span } from "./ast.ts";
 import { isText, type Line, linesOf, textAt } from "./lines.ts";
 import type { Fragment } from "./query.ts";
@@ -74,7 +74,7 @@ const kindOf = (marker: string, previous: Option.Option<ListItem>): ListItemKind
 function colonIn(
   nodes: readonly Node[],
 ): Option.Option<{ readonly at: number; readonly offset: number }> {
-  return Arr.findFirst(nodes, (node, at) =>
+  return Array.findFirst(nodes, (node, at) =>
     isText(node) && node.text.includes(":")
       ? Option.some({ at, offset: node.span.start + node.text.indexOf(":") })
       : Option.none(),
@@ -93,8 +93,8 @@ function splitAt(
   const before = node.text.slice(0, cutAt);
   const after = node.text.slice(cutAt + 1);
   return [
-    [...nodes.slice(0, at), ...(Str.isEmpty(before) ? [] : [textAt(node.span.start, before)])],
-    [...(Str.isEmpty(after) ? [] : [textAt(offset + 1, after)]), ...nodes.slice(at + 1)],
+    [...nodes.slice(0, at), ...(String.isEmpty(before) ? [] : [textAt(node.span.start, before)])],
+    [...(String.isEmpty(after) ? [] : [textAt(offset + 1, after)]), ...nodes.slice(at + 1)],
   ];
 }
 
@@ -106,7 +106,7 @@ function itemsOf(line: Line, previous: Option.Option<ListItem>): readonly ListIt
   if (marker === undefined) return [];
   const rest = first.text.slice(marker.length);
   const nodes = [
-    ...(Str.isEmpty(rest) ? [] : [textAt(first.span.start + marker.length, rest)]),
+    ...(String.isEmpty(rest) ? [] : [textAt(first.span.start + marker.length, rest)]),
     ...line.pieces.slice(1),
   ];
   const item: ListItem = {
@@ -147,12 +147,12 @@ function itemsOf(line: Line, previous: Option.Option<ListItem>): readonly ListIt
  * template doesn't count). Pure and total.
  */
 export function lists(input: Fragment): readonly List[] {
-  const nodes = P.isTagged(input, "Document") ? input.children : input;
+  const nodes = Predicate.isTagged(input, "Document") ? input.children : input;
   const groups: ListItem[][] = [];
-  Arr.forEach(linesOf(nodes), (line) => {
-    const current = Option.filter(Arr.last(groups), Arr.isReadonlyArrayNonEmpty);
-    const items = itemsOf(line, Option.flatMap(current, Arr.last));
-    if (Arr.isReadonlyArrayEmpty(items)) {
+  Array.forEach(linesOf(nodes), (line) => {
+    const current = Option.filter(Array.last(groups), Array.isReadonlyArrayNonEmpty);
+    const items = itemsOf(line, Option.flatMap(current, Array.last));
+    if (Array.isReadonlyArrayEmpty(items)) {
       // A line that isn't a list line closes the open list, if there is one.
       if (Option.isSome(current)) groups.push([]);
       return;
@@ -162,9 +162,9 @@ export function lists(input: Fragment): readonly List[] {
       onSome: (group) => group.push(...items),
     });
   });
-  return Arr.getSomes(
-    Arr.map(groups, (items) =>
-      Option.map(Option.all([Arr.head(items), Arr.last(items)]), ([first, last]) => ({
+  return Array.getSomes(
+    Array.map(groups, (items) =>
+      Option.map(Option.all([Array.head(items), Array.last(items)]), ([first, last]) => ({
         items,
         span: { start: first.span.start, end: last.span.end },
       })),

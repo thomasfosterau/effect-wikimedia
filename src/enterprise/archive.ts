@@ -1,5 +1,5 @@
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
 import * as Stream from "effect/Stream";
 import { DecodeFailure, RequestFailed, type WikimediaError } from "../core/index.ts";
 
@@ -31,7 +31,11 @@ const initial: TarState = {
 const entrySize = (header: Uint8Array): number => {
   const field = header.subarray(124, 136);
   if (((field[0] ?? 0) & 0x80) !== 0) {
-    return Arr.reduce(Arr.fromIterable(field.subarray(1)), 0, (size, byte) => size * 256 + byte);
+    return Array.reduce(
+      Array.fromIterable(field.subarray(1)),
+      0,
+      (size, byte) => size * 256 + byte,
+    );
   }
   const text = new TextDecoder()
     .decode(field)
@@ -46,10 +50,10 @@ const isRegularFile = (header: Uint8Array): boolean => {
   return type === 0x30 || type === 0 || type === 0x37;
 };
 
-const concat = (a: Uint8Array, b: Uint8Array): Uint8Array => {
-  const joined = new Uint8Array(a.length + b.length);
-  joined.set(a);
-  joined.set(b, a.length);
+const concat = (left: Uint8Array, right: Uint8Array): Uint8Array => {
+  const joined = new Uint8Array(left.length + right.length);
+  joined.set(left);
+  joined.set(right, left.length);
   return joined;
 };
 
@@ -130,10 +134,10 @@ const overArrayBuffer = (bytes: Uint8Array): Uint8Array<ArrayBuffer> =>
     : new Uint8Array(bytes);
 
 const isWikimediaError = (error: unknown): error is WikimediaError =>
-  P.isTagged(error, "RequestFailed") ||
-  P.isTagged(error, "RateLimited") ||
-  P.isTagged(error, "AuthFailed") ||
-  P.isTagged(error, "InvalidRequest");
+  Predicate.isTagged(error, "RequestFailed") ||
+  Predicate.isTagged(error, "RateLimited") ||
+  Predicate.isTagged(error, "AuthFailed") ||
+  Predicate.isTagged(error, "InvalidRequest");
 
 /**
  * Gunzips `bytes` incrementally with the platform's `DecompressionStream`

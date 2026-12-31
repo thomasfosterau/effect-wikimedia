@@ -21,7 +21,7 @@ import { provideLayer } from "./helpers/client.ts";
 
 const json = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
-const change = (n: number, extra: Partial<typeof EventStreams.RecentChange.Encoded> = {}) => ({
+const change = (count: number, extra: Partial<typeof EventStreams.RecentChange.Encoded> = {}) => ({
   meta: {
     domain: "en.wikipedia.org",
     stream: "mediawiki.recentchange",
@@ -30,21 +30,21 @@ const change = (n: number, extra: Partial<typeof EventStreams.RecentChange.Encod
   wiki: "enwiki",
   type: "edit",
   namespace: 0,
-  title: `Page ${n}`,
-  timestamp: 1_800_000_000 + n,
+  title: `Page ${count}`,
+  timestamp: 1_800_000_000 + count,
   user: "Ada",
   bot: false,
-  revision: { old: n, new: n + 1 },
+  revision: { old: count, new: count + 1 },
   ...extra,
 });
 
-const idOf = (n: number) =>
-  json([{ topic: "eqiad.mediawiki.recentchange", partition: 0, offset: n }]);
+const idOf = (count: number) =>
+  json([{ topic: "eqiad.mediawiki.recentchange", partition: 0, offset: count }]);
 
 /** One SSE event, as EventStreams frames it. */
-const frame = (n: number, data: string = json(change(n))) =>
+const frame = (count: number, data: string = json(change(count))) =>
   `event: message
-id: ${idOf(n)}
+id: ${idOf(count)}
 data: ${data}
 
 `;

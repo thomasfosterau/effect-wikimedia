@@ -56,6 +56,7 @@ const openWorker = Effect.fn("inProcessWorkers.setup")(function* <E>(
     }),
   );
   yield* Layer.launch(serve(runnerPlatformOn(channel.port2))).pipe(Effect.forkIn(scope));
+
   return channel.port1;
 });
 

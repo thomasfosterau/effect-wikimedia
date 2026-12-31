@@ -49,7 +49,7 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import * as Option from "effect/Option";
 import { decodeXmlEntities, type PageRevisionRecord, pageRecords } from "./xml.ts";
 
@@ -159,8 +159,8 @@ const INDEX_LINE_RE = /^(\d{1,18}):(\d{1,18}):(.*)$/s;
 
 /** Parses a decimal field already matched as 1–18 digits; `None` past `Number.MAX_SAFE_INTEGER`. */
 function toSafeInt(digits: string): Option.Option<number> {
-  const n = Number.parseInt(digits, 10);
-  return Number.isSafeInteger(n) ? Option.some(n) : Option.none();
+  const int = Number.parseInt(digits, 10);
+  return Number.isSafeInteger(int) ? Option.some(int) : Option.none();
 }
 
 const malformed = (line: string, lineNumber: number): MultistreamIndexError =>
@@ -184,14 +184,14 @@ export function decodeIndexLine(
   line: string,
   lineNumber: number,
 ): Result.Result<Option.Option<MultistreamIndexEntry>, MultistreamIndexError> {
-  if (Str.isEmpty(line.trim())) return Result.succeed(Option.none());
+  if (String.isEmpty(line.trim())) return Result.succeed(Option.none());
   const match = INDEX_LINE_RE.exec(line);
   if (match === null) return Result.fail(malformed(line, lineNumber));
   const [, offsetDigits = "", pageIdDigits = "", rawTitle = ""] = match;
   const offset = toSafeInt(offsetDigits);
   const pageId = toSafeInt(pageIdDigits);
   const title = decodeXmlEntities(rawTitle);
-  if (Option.isNone(offset) || Option.isNone(pageId) || Str.isEmpty(title)) {
+  if (Option.isNone(offset) || Option.isNone(pageId) || String.isEmpty(title)) {
     return Result.fail(malformed(line, lineNumber));
   }
   return Result.succeed(

@@ -1,6 +1,6 @@
 import { recommended } from "@effect/tsgo/oxlint-presets";
 import effect from "@enfect/oxlint";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import { defineConfig } from "vite-plus";
 
 /** The Oxlint config shape the presets share, named without depending on `oxlint` directly. */
@@ -9,7 +9,7 @@ type OxlintConfig = typeof recommended;
 /** `config` with every `warn` raised to `error`: this package has no warn tier. */
 const atError = (config: OxlintConfig): OxlintConfig => ({
   ...config,
-  rules: R.map(config.rules ?? {}, (setting) =>
+  rules: Record.map(config.rules ?? {}, (setting) =>
     setting === "warn"
       ? "error"
       : Array.isArray(setting) && setting[0] === "warn"
@@ -227,7 +227,7 @@ export default defineConfig({
           "effect/no-length-comparison": "off",
           "effect/no-runtime-typeof": "off",
           "effect/no-unsafe-dictionary-type": "off",
-          "effect/prefer-arr-match": "off",
+          "effect/prefer-array-match": "off",
           "oxc/no-accumulating-spread": "off",
           "effect/prefer-effect-is": "off",
           "effect/prefer-option-over-null": "off",
@@ -256,7 +256,7 @@ export default defineConfig({
         },
       },
       // The parser's cursor drivers: early-exit scans over a mutable index,
-      // which `Arr` can't express without allocating per character.
+      // which `Array` can't express without allocating per character.
       {
         files: ["src/wikitext/cursor.ts"],
         rules: {
@@ -264,13 +264,13 @@ export default defineConfig({
         },
       },
       // The tar reader walks each downloaded chunk with a mutable offset,
-      // copying nothing it passes on; `Arr` would allocate per block.
+      // copying nothing it passes on; `Array` would allocate per block.
       {
         files: ["src/enterprise/archive.ts"],
         rules: {
           "effect/imperative-loops": "off",
           "effect/no-length-comparison": "off",
-          "effect/prefer-arr-match": "off",
+          "effect/prefer-array-match": "off",
           "oxc/no-accumulating-spread": "off",
         },
       },

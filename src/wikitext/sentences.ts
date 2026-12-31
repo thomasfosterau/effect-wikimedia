@@ -9,9 +9,9 @@
  * @module wikitext/sentences
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import type { Paragraph } from "./paragraphs.ts";
 
 /** One sentence of a paragraph's text. */
@@ -56,10 +56,10 @@ export interface SentencesOptions {
  */
 export function sentences(paragraph: Paragraph, options: SentencesOptions): readonly Sentence[] {
   const segmenter = new Intl.Segmenter(options.locale, { granularity: "sentence" });
-  return Arr.getSomes(
-    Arr.map(Arr.fromIterable(segmenter.segment(paragraph.text)), ({ segment, index }) => {
+  return Array.getSomes(
+    Array.map(Array.fromIterable(segmenter.segment(paragraph.text)), ({ segment, index }) => {
       const text = segment.trim();
-      if (Str.isEmpty(text)) return Option.none();
+      if (String.isEmpty(text)) return Option.none();
       const start = index + segment.indexOf(text);
       return Option.some<Sentence>({ text, start, end: start + text.length });
     }),

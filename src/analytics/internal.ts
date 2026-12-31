@@ -1,8 +1,8 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import {
   InvalidRequest,
@@ -97,14 +97,14 @@ export interface MetricPoint {
 
 /** The rows of a lenient array that decoded. */
 export const decoded = <A>(rows: ReadonlyArray<A>): ReadonlyArray<Exclude<A, undefined>> =>
-  Arr.filter(rows, P.isNotUndefined);
+  Array.filter(rows, Predicate.isNotUndefined);
 
 /** Points with a readable timestamp, in the order AQS sent them. */
 export const toPoints = <A>(
   rows: ReadonlyArray<A>,
   read: (row: A) => readonly [string, number],
 ): ReadonlyArray<MetricPoint> =>
-  Arr.flatMap(rows, (row) => {
+  Array.flatMap(rows, (row) => {
     const [timestamp, value] = read(row);
     return Option.toArray(
       Option.map(parseTimestamp(timestamp), (parsed): MetricPoint => ({
@@ -165,8 +165,8 @@ const seriesResponse = (field: string) =>
  */
 export const getSeries = (path: string, field: string, retry?: RetryOptions) =>
   Effect.map(getMetrics(path, seriesResponse(field), retry), (response) =>
-    Arr.flatMap(Option.toArray(response), ({ items }) =>
-      Arr.flatMap(decoded(items), ({ results }) =>
+    Array.flatMap(Option.toArray(response), ({ items }) =>
+      Array.flatMap(decoded(items), ({ results }) =>
         toPoints(decoded(results), (row) => [row.timestamp, row.value]),
       ),
     ),
@@ -205,6 +205,7 @@ export const seriesPath = (
   Effect.gen(function* () {
     const project = yield* requireProject(options.project);
     yield* requireRange(options.start, options.end);
+
     return {
       project,
       tail: `${options.granularity}/${formatDay(options.start)}/${formatDay(options.end)}`,
@@ -283,10 +284,11 @@ export const getTop = (
       topResponse(TOP_FIELD[options.by], subject),
       retry,
     );
-    return Arr.flatMap(Option.toArray(response), ({ items }) =>
-      Arr.flatMap(decoded(items), ({ results }) =>
-        Arr.flatMap(decoded(results), ({ top }) =>
-          Arr.map(decoded(top), (row): Ranked<Option.Option<string>> => row),
+
+    return Array.flatMap(Option.toArray(response), ({ items }) =>
+      Array.flatMap(decoded(items), ({ results }) =>
+        Array.flatMap(decoded(results), ({ top }) =>
+          Array.map(decoded(top), (row): Ranked<Option.Option<string>> => row),
         ),
       ),
     );

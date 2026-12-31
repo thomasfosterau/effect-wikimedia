@@ -135,6 +135,7 @@ const makeSession = Effect.fnUntraced(function* (credentials: EnterpriseCredenti
       LoginResponse,
     );
     const now = yield* Clock.currentTimeMillis;
+
     return {
       access: Redacted.make(answer.access_token),
       accessExpiresAt: accessExpiry(now, answer.expires_in),
@@ -152,6 +153,7 @@ const makeSession = Effect.fnUntraced(function* (credentials: EnterpriseCredenti
         RefreshResponse,
       );
       const now = yield* Clock.currentTimeMillis;
+
       return {
         ...session,
         access: Redacted.make(answer.access_token),
@@ -198,6 +200,7 @@ const makeSession = Effect.fnUntraced(function* (credentials: EnterpriseCredenti
     accessToken: SynchronizedRef.modifyEffect(tokens, (current) =>
       Effect.gen(function* () {
         const session = yield* renew(current, yield* Clock.currentTimeMillis);
+
         return [session.access, Option.some(session)] as const;
       }),
     ),

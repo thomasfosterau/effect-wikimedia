@@ -3,7 +3,7 @@ import { assertInstanceOf } from "@effect/vitest/utils";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient } from "effect/http";
@@ -212,7 +212,7 @@ describe("WikimediaAuth.layerOAuth2", () => {
       );
       expect(token?.url.search).toBe("");
       const form = new URLSearchParams(yield* bodyOf(seen[0] ?? expect.unreachable()));
-      expect(R.fromEntries(form)).toEqual({
+      expect(Record.fromEntries(form)).toEqual({
         grant_type: "refresh_token",
         refresh_token: REFRESH,
         client_id: "client-id",

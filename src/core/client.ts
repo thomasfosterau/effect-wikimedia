@@ -1,4 +1,4 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -11,15 +11,15 @@ import * as MutableHashMap from "effect/MutableHashMap";
 import * as MutableRef from "effect/MutableRef";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 import * as Stream from "effect/Stream";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import {
   FetchHttpClient,
   Headers,
@@ -143,8 +143,8 @@ const requestUrl = (request: WikimediaRequest): URL =>
   new URL(`https://${request.host}${request.path}`);
 
 const hasInvalidPathCharacters = (path: string): boolean =>
-  Arr.some(
-    Array.from({ length: path.length }, (_, index) => index),
+  Array.some(
+    globalThis.Array.from({ length: path.length }, (_, index) => index),
     (index) => {
       const code = path.charCodeAt(index);
       return code === 0x5c || code < 0x20 || code === 0x7f;
@@ -172,13 +172,15 @@ const readWarnings = (body: Schema.Json): ReadonlyArray<readonly [string, string
   Option.match(Schema.decodeUnknownOption(ApiWarnings)(body), {
     onNone: () => [],
     onSome: ({ warnings }) =>
-      Arr.map(R.toEntries(warnings), ([module, entry]) => {
+      Array.map(Record.toEntries(warnings), ([module, entry]) => {
         const text =
-          P.isObjectOrArray(entry) && P.hasProperty(entry, "*") && P.isString(entry["*"])
+          Predicate.isObjectOrArray(entry) &&
+          Predicate.hasProperty(entry, "*") &&
+          Predicate.isString(entry["*"])
             ? entry["*"]
-            : P.isObjectOrArray(entry) &&
-                P.hasProperty(entry, "warnings") &&
-                P.isString(entry.warnings)
+            : Predicate.isObjectOrArray(entry) &&
+                Predicate.hasProperty(entry, "warnings") &&
+                Predicate.isString(entry.warnings)
               ? entry.warnings
               : "(a warning in a shape this client does not read)";
         return [module.slice(0, MAX_ERROR_CODE_LENGTH), text.slice(0, MAX_TEXT_FIELD_LENGTH)];
@@ -199,7 +201,7 @@ function buildUrl(request: WikimediaRequest, auth: Option.Option<AuthParams>): s
   const url = requestUrl(request);
   const search = new URLSearchParams(request.params ?? {});
   const maxlag = request.maxlagSeconds ?? Option.some(DEFAULT_MAXLAG_SECONDS);
-  if (Option.isSome(maxlag)) search.set("maxlag", String(maxlag.value));
+  if (Option.isSome(maxlag)) search.set("maxlag", globalThis.String(maxlag.value));
   if (url.pathname === ACTION_API_PATH) {
     if (Option.isSome(auth)) {
       if (!search.has("assert")) search.set("assert", auth.value.assert);
@@ -237,7 +239,8 @@ const fromHttpClientError = (
   const cause = sensitive ? error.message : error;
   return new RequestFailed({
     reason:
-      P.isTagged(error.reason, "DecodeError") || P.isTagged(error.reason, "EmptyBodyError")
+      Predicate.isTagged(error.reason, "DecodeError") ||
+      Predicate.isTagged(error.reason, "EmptyBodyError")
         ? new DecodeFailure({ cause })
         : new TransportFailure({ cause }),
   });
@@ -251,7 +254,7 @@ const isAuthErrorCode = (code: string): boolean =>
 
 /** Whether `error` is the wiki refusing a request's token, which a refresh may fix. */
 const isRejected = (error: WikimediaError): boolean =>
-  P.isTagged(error, "AuthFailed") && error.reason === "rejected";
+  Predicate.isTagged(error, "AuthFailed") && error.reason === "rejected";
 
 /** How authenticated Action API requests identify themselves and reach the wiki. */
 export interface AuthOptions {
@@ -350,7 +353,7 @@ interface CachedToken {
 
 const resolveOptions = (options?: AuthOptions) => ({
   assert: options?.assert ?? "user",
-  crossorigin: options?.crossorigin ?? P.hasProperty(globalThis, "document"),
+  crossorigin: options?.crossorigin ?? Predicate.hasProperty(globalThis, "document"),
 });
 
 /**
@@ -409,6 +412,7 @@ const makeOAuth2 = (
               ),
             );
           const now = yield* Clock.currentTimeMillis;
+
           const cached: CachedToken = {
             token: Redacted.make(response.access_token),
             expiresAt: Option.map(
@@ -431,6 +435,7 @@ const makeOAuth2 = (
           Option.match(expiresAt, { onNone: () => true, onSome: (at) => now < at }),
         );
         const usable = Option.isSome(fresh) ? fresh.value : yield* fetchToken;
+
         return [usable.token, Option.some(usable)] as const;
       }),
     );
@@ -483,6 +488,7 @@ const validated = (request: WikimediaRequest): Effect.Effect<WikimediaRequest, I
     ) {
       return yield* new InvalidRequest({ kind: "path", value: request.path });
     }
+
     return valid;
   });
 
@@ -513,7 +519,7 @@ const awaitHost = (gate: HostGate, policy: RetryOptions): Effect.Effect<void, Ra
 
 /** Pauses `gate`'s host for the wait a {@link RateLimited} answer asks for. */
 const pauseHost = (gate: HostGate, error: WikimediaError): Effect.Effect<void> =>
-  P.isTagged(error, "RateLimited")
+  Predicate.isTagged(error, "RateLimited")
     ? Effect.map(Clock.currentTimeMillis, (now) => {
         MutableRef.update(gate.notBefore, (current) =>
           Math.max(current, now + error.retryAfterSeconds * 1000),
@@ -607,8 +613,8 @@ interface ResolvedResponse {
 
 const cacheKey = (request: WikimediaRequest): string => {
   const url = new URL(buildUrl(request, Option.none()));
-  const params = Arr.sort(
-    Array.from(url.searchParams.entries()),
+  const params = Array.sort(
+    globalThis.Array.from(url.searchParams.entries()),
     Order.Tuple([Order.String, Order.String]),
   );
   url.search = new URLSearchParams(params).toString();
@@ -618,8 +624,8 @@ const cacheKey = (request: WikimediaRequest): string => {
 const REPRESENTATION_HEADERS = ["content-type", "etag", "last-modified"] as const;
 
 const representationHeaders = (headers: Headers.Headers): Readonly<Record<string, string>> =>
-  R.fromEntries(
-    Arr.filterMap(REPRESENTATION_HEADERS, (name) =>
+  Record.fromEntries(
+    Array.filterMap(REPRESENTATION_HEADERS, (name) =>
       Result.fromOption(
         Option.map(Headers.get(headers, name), (value) => [name, value] as const),
         () => undefined,
@@ -631,8 +637,8 @@ const hasValidators = (headers: Readonly<Record<string, string>>): boolean =>
   headers.etag !== undefined || headers["last-modified"] !== undefined;
 
 const conditionalHeaders = (cached: CachedResponse) =>
-  R.fromEntries(
-    Arr.filterMap(
+  Record.fromEntries(
+    Array.filterMap(
       [
         ["if-none-match", cached.headers.etag],
         ["if-modified-since", cached.headers["last-modified"]],
@@ -652,7 +658,7 @@ const replayResponse = (
   HttpClientResponse.fromWeb(
     request,
     new Response(
-      Str.isEmpty(cached.body) && [204, 205, 304].includes(cached.status) ? null : cached.body,
+      String.isEmpty(cached.body) && [204, 205, 304].includes(cached.status) ? null : cached.body,
       { status: cached.status, headers: cached.headers },
     ),
   );
@@ -720,6 +726,7 @@ const prepareNetworkResponse = (
       headers,
       storedAt: yield* Clock.currentTimeMillis,
     };
+
     return {
       response: replayResponse(request, cached),
       pending: Option.some({ cache, value: cached }),
@@ -738,6 +745,7 @@ const revalidatedResponse = (
       headers: { ...cached.headers, ...representationHeaders(response.headers) },
       storedAt: yield* Clock.currentTimeMillis,
     };
+
     return {
       response: replayResponse(request, refreshed),
       pending: Option.some({ cache, value: refreshed }),
@@ -763,6 +771,7 @@ const prepareCache = (request: WikimediaRequest, call: Call): Effect.Effect<Call
     const cached = Option.filter(stored, ({ headers }) => hasValidators(headers));
     const maxAgeSeconds = Math.max(0, request.cacheMaxAgeSeconds ?? 0);
     const now = yield* Clock.currentTimeMillis;
+
     const fresh =
       mode === "default" &&
       Option.isSome(cached) &&
@@ -840,6 +849,7 @@ const makeWikimediaClient = Effect.fnUntraced(function* () {
             )
           : preprocessed;
         const response = yield* client.postprocess(Effect.succeed(sentRequest));
+
         return {
           response,
           request: sentRequest,
@@ -899,6 +909,7 @@ const makeWikimediaClient = Effect.fnUntraced(function* () {
     }
     const failure = responseFailure(response, call.auth);
     if (Option.isSome(failure)) return yield* failure.value;
+
     return Option.isSome(processed.cache)
       ? yield* prepareNetworkResponse(processed.request, response, processed.cache.value)
       : { response, pending: Option.none() };
@@ -916,12 +927,12 @@ const makeWikimediaClient = Effect.fnUntraced(function* () {
     body: Schema.Json,
   ) {
     const warnings = readWarnings(body);
-    if (!Arr.isReadonlyArrayNonEmpty(warnings)) return;
+    if (!Array.isReadonlyArrayNonEmpty(warnings)) return;
     yield* Effect.annotateCurrentSpan(
       "wikimedia.warnings",
-      Arr.map(warnings, ([module, text]) => `${module}: ${text}`).join("\n"),
+      Array.map(warnings, ([module, text]) => `${module}: ${text}`).join("\n"),
     );
-    const unseen = Arr.filter(warnings, ([module, text]) => {
+    const unseen = Array.filter(warnings, ([module, text]) => {
       const key = `${request.host}\u0000${module}\u0000${text}`;
       if (
         MutableHashSet.has(loggedWarnings, key) ||
@@ -978,6 +989,7 @@ const makeWikimediaClient = Effect.fnUntraced(function* () {
       ),
     );
     yield* commitCache(pending);
+
     return decoded;
   });
 
@@ -1040,6 +1052,7 @@ const makeWikimediaClient = Effect.fnUntraced(function* () {
             Effect.mapError((error) => fromHttpClientError(error, call.sensitive)),
           );
           yield* commitCache(pending);
+
           return text;
         }),
       retry,
@@ -1061,6 +1074,7 @@ const makeWikimediaClient = Effect.fnUntraced(function* () {
         const { response } = yield* withRequestTimeout(respond(valid, call, headers)).pipe(
           Effect.withSpan("WikimediaClient.connect"),
         );
+
         return Stream.mapError(response.stream, (error) => fromHttpClientError(error, false));
       }),
     );
@@ -1138,15 +1152,15 @@ const testFetch = (
 ): typeof globalThis.fetch => {
   const answered = MutableHashMap.empty<string, number>();
   const route = (request: Request): WikimediaTestResponse => {
-    if (P.isFunction(routes)) return routes(request);
+    if (Predicate.isFunction(routes)) return routes(request);
     return Option.match(
-      Arr.findFirst(R.keys(routes), (key) => request.url.includes(key)),
+      Array.findFirst(Record.keys(routes), (key) => request.url.includes(key)),
       {
         onNone: () => notFound,
         onSome: (key) => {
           const answer = routes[key];
           if (answer === undefined) return notFound;
-          if (!Arr.isArray(answer)) return answer;
+          if (!Array.isArray(answer)) return answer;
           const index = Option.getOrElse(MutableHashMap.get(answered, key), () => 0);
           MutableHashMap.set(answered, key, index + 1);
           return answer[Math.min(index, answer.length - 1)] ?? notFound;

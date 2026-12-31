@@ -43,14 +43,14 @@
  */
 
 import { Ascii, Input, Parser, Token } from "@thomasfosterau/effect-parse";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as HashSet from "effect/HashSet";
 import * as Match from "effect/Match";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as MutableHashSet from "effect/MutableHashSet";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import {
   type Argument,
   type AutoLink,
@@ -87,7 +87,9 @@ const MAX_DEPTH = 100;
  * about a tenth slower. The names are lowercase ASCII letters, so
  * none needs escaping.
  */
-const EXTENSION_TAG_NAME = new RegExp(`^(?:${Arr.join(Arr.fromIterable(EXTENSION_TAGS), "|")})$`);
+const EXTENSION_TAG_NAME = new RegExp(
+  `^(?:${Array.join(Array.fromIterable(EXTENSION_TAGS), "|")})$`,
+);
 
 const NEWLINE = 0x0a;
 const PIPE = 0x7c;
@@ -155,11 +157,11 @@ interface Remembered<V> {
  */
 function perSession<V>(): (s: SessionState) => MutableHashMap.MutableHashMap<number, V> {
   const caches = new WeakMap<SessionState, MutableHashMap.MutableHashMap<number, V>>();
-  return (s) => {
-    const known = caches.get(s);
+  return (sessionState) => {
+    const known = caches.get(sessionState);
     if (known !== undefined) return known;
     const created = MutableHashMap.empty<number, V>();
-    caches.set(s, created);
+    caches.set(sessionState, created);
     return created;
   };
 }
@@ -219,17 +221,17 @@ const memoKey = (state: State, pos: number, kind: OpenKind): number =>
   (pos * (state.input.length + 1) + state.end) * OPEN_KINDS + kind;
 
 /** Whether `kind` already failed at `pos` under the current region end. */
-function hasFailed(state: State, s: SessionState, pos: number, kind: OpenKind): boolean {
+function hasFailed(state: State, sessionState: SessionState, pos: number, kind: OpenKind): boolean {
   return (
-    ((s.failedKinds[pos] ?? 0) & (1 << kind)) !== 0 &&
-    MutableHashSet.has(s.failed, memoKey(state, pos, kind))
+    ((sessionState.failedKinds[pos] ?? 0) & (1 << kind)) !== 0 &&
+    MutableHashSet.has(sessionState.failed, memoKey(state, pos, kind))
   );
 }
 
 /** Records that `kind` failed at `pos` under the current region end. */
-function addFailed(state: State, s: SessionState, pos: number, kind: OpenKind): void {
-  s.failedKinds[pos] = (s.failedKinds[pos] ?? 0) | (1 << kind);
-  MutableHashSet.add(s.failed, memoKey(state, pos, kind));
+function addFailed(state: State, sessionState: SessionState, pos: number, kind: OpenKind): void {
+  sessionState.failedKinds[pos] = (sessionState.failedKinds[pos] ?? 0) | (1 << kind);
+  MutableHashSet.add(sessionState.failed, memoKey(state, pos, kind));
 }
 
 /**
@@ -246,25 +248,25 @@ function addFailed(state: State, s: SessionState, pos: number, kind: OpenKind): 
 function memoFailure<A>(kind: OpenKind, self: WikiParser<A>): WikiParser<A> {
   const deepest = perSession<Remembered<A>>();
   return Parser.make((state) => {
-    const s = session(state);
+    const sessionState = session(state);
     const pos = state.pos;
-    if (hasFailed(state, s, pos, kind)) return state.backtrack("Fail");
-    if (s.depth < MAX_DEPTH - 1) {
-      const a = self.step(state);
-      if (a === Input.Fail) addFailed(state, s, pos, kind);
-      return a;
+    if (hasFailed(state, sessionState, pos, kind)) return state.backtrack("Fail");
+    if (sessionState.depth < MAX_DEPTH - 1) {
+      const value = self.step(state);
+      if (value === Input.Fail) addFailed(state, sessionState, pos, kind);
+      return value;
     }
     const key = memoKey(state, pos, kind);
-    const cache = deepest(s);
+    const cache = deepest(sessionState);
     const known = MutableHashMap.get(cache, key);
     if (Option.isSome(known)) {
       state.pos = known.value.end;
       return known.value.value;
     }
-    const a = self.step(state);
-    if (a === Input.Fail) addFailed(state, s, pos, kind);
-    else MutableHashMap.set(cache, key, { value: a, end: state.pos });
-    return a;
+    const stepResult = self.step(state);
+    if (stepResult === Input.Fail) addFailed(state, sessionState, pos, kind);
+    else MutableHashMap.set(cache, key, { value: stepResult, end: state.pos });
+    return stepResult;
   });
 }
 
@@ -292,14 +294,14 @@ function segmentsThenClose<A>(
   const next = Parser.preceded(pipe, segment);
   const tails = perSession<Remembered<TailFrom<A>>>();
   return Parser.make((state) => {
-    const s = session(state);
-    const deep = s.depth >= MAX_DEPTH - 1;
-    const cache = deep ? Option.some(tails(s)) : Option.none();
+    const sessionState = session(state);
+    const deep = sessionState.depth >= MAX_DEPTH - 1;
+    const cache = deep ? Option.some(tails(sessionState)) : Option.none();
     const passed: number[] = [];
     const segments: A[] = [];
     let tail: Option.Option<A[]> = Option.none();
     repeatWhile(undefined, () => {
-      if (hasFailed(state, s, state.pos, kind)) return false;
+      if (hasFailed(state, sessionState, state.pos, kind)) return false;
       const known = Option.flatMap(cache, (remembered) => knownTail(state, remembered, kind));
       if (Option.isSome(known)) {
         tail = Option.some(rememberTail(state, cache, kind, passed, [...segments, ...known.value]));
@@ -311,16 +313,16 @@ function segmentsThenClose<A>(
         return false;
       }
       const at = state.pos;
-      const a = next.step(state);
-      if (a === Input.Fail) {
+      const stepResult = next.step(state);
+      if (stepResult === Input.Fail) {
         state.pos = at;
         return false;
       }
-      segments.push(a);
+      segments.push(stepResult);
       return true;
     });
     if (Option.isSome(tail)) return tail.value;
-    Arr.forEach(passed, (pos) => addFailed(state, s, pos, kind));
+    Array.forEach(passed, (pos) => addFailed(state, sessionState, pos, kind));
     return state.backtrack("Fail");
   });
 }
@@ -360,7 +362,7 @@ function rememberTail<A>(
   segments: A[],
 ): A[] {
   Option.map(cache, (remembered) =>
-    Arr.forEach(passed, (pos, from) => {
+    Array.forEach(passed, (pos, from) => {
       MutableHashMap.set(remembered, memoKey(state, pos, kind), {
         value: { segments, from },
         end: state.pos,
@@ -434,11 +436,11 @@ const canClose = (close: string): WikiParser<void> =>
 /** Runs `self` one nesting level deeper (see {@link MAX_DEPTH}). */
 function nested<A>(self: WikiParser<A>): WikiParser<A> {
   return Parser.make((state) => {
-    const s = session(state);
-    s.depth++;
-    const a = self.step(state);
-    s.depth--;
-    return a;
+    const sessionState = session(state);
+    sessionState.depth++;
+    const stepResult = self.step(state);
+    sessionState.depth--;
+    return stepResult;
   });
 }
 
@@ -485,8 +487,8 @@ const PLAIN_TEXT = Token.takeTill(SPECIAL, { min: 1 });
  */
 function asciiTable(chars: Iterable<string>): Uint8Array {
   const table = new Uint8Array(0x80);
-  Arr.forEach(Arr.fromIterable(chars), (c) => {
-    table[c.charCodeAt(0)] = 1;
+  Array.forEach(Array.fromIterable(chars), (char) => {
+    table[char.charCodeAt(0)] = 1;
   });
   return table;
 }
@@ -526,8 +528,8 @@ const stopAt = (...delimiters: readonly string[]): Stop => ({
   id: stops++,
   dooms: true,
   delimiters,
-  first: asciiTable(delimiters.map((d) => d.charAt(0))),
-  parser: Parser.alt(...delimiters.map((d) => literal(d))),
+  first: asciiTable(delimiters.map((delimiter) => delimiter.charAt(0))),
+  parser: Parser.alt(...delimiters.map((delimiter) => literal(delimiter))),
 });
 /** No stop: the fragment runs to the region end (a document, a heading title, a table cell). */
 const NO_STOP: Stop = { ...stopAt(), dooms: false };
@@ -549,7 +551,7 @@ function atStop(state: State, stop: Stop): boolean {
  * such fragments over the same text scans it once.
  */
 function firstStop(state: State, stop: Stop): number {
-  return Arr.reduce(stop.delimiters, state.end, (first, delimiter) => {
+  return Array.reduce(stop.delimiters, state.end, (first, delimiter) => {
     const match = inRegion(state, nextLiteral(state, delimiter, state.pos));
     return Option.isSome(match) ? Math.min(first, match.value.index) : first;
   });
@@ -631,13 +633,13 @@ function fragment(stop: Stop, block: boolean): WikiParser<Node[]> {
         state.pos = end;
         return false;
       }
-      const c = src.charCodeAt(start);
-      if (SPECIAL_CODES[c] !== 1) {
+      const code = src.charCodeAt(start);
+      if (SPECIAL_CODES[code] !== 1) {
         PLAIN_TEXT.step(state);
         return true;
       }
       if (atStop(state, stop)) return false;
-      const node = opens[c] !== 1 ? Input.Fail : construct.step(state);
+      const node = opens[code] !== 1 ? Input.Fail : construct.step(state);
       if (node === Input.Fail) {
         // Not the start of a construct (or one that failed to close): the
         // character belongs to the surrounding text run.
@@ -647,7 +649,7 @@ function fragment(stop: Stop, block: boolean): WikiParser<Node[]> {
       pushText(nodes, src, textStart, start);
       nodes.push(node);
       textStart = state.pos;
-      quotes ||= c === APOSTROPHE;
+      quotes ||= code === APOSTROPHE;
       return true;
     });
     markDoomed(state, stop, from);
@@ -751,18 +753,20 @@ const template: WikiParser<Template> = memoFailure(
  * grammar disagree about a construct.
  */
 function skipNested(state: State, at: number): number {
-  const c = state.input.charCodeAt(at);
-  if (c !== 0x7b && c !== 0x5b && c !== 0x3c) return at + 1; // only `{`, `[` and `<` open one
-  const s = session(state);
-  const ends = Option.isSome(s.nestedEnds) ? s.nestedEnds.value : buildNestedEnds(state, s);
+  const code = state.input.charCodeAt(at);
+  if (code !== 0x7b && code !== 0x5b && code !== 0x3c) return at + 1; // only `{`, `[` and `<` open one
+  const sessionState = session(state);
+  const ends = Option.isSome(sessionState.nestedEnds)
+    ? sessionState.nestedEnds.value
+    : buildNestedEnds(state, sessionState);
   const end = ends[at] ?? at;
   return end > at && end <= state.end ? end : at + 1;
 }
 
-/** Builds, and stores in `s`, where each bracketed construct in the source ends. */
-function buildNestedEnds(state: State, s: SessionState): BracketEnds {
-  const ends = matchBrackets(state.input, (i) => extensionTagEnd(state, i));
-  s.nestedEnds = Option.some(ends);
+/** Builds, and stores in `sessionState`, where each bracketed construct in the source ends. */
+function buildNestedEnds(state: State, sessionState: SessionState): BracketEnds {
+  const ends = matchBrackets(state.input, (index) => extensionTagEnd(state, index));
+  sessionState.nestedEnds = Option.some(ends);
   return ends;
 }
 
@@ -779,8 +783,9 @@ function findTopLevel(
   return seek(state, from, to, test, skipNested);
 }
 
-/** Whether a line break is at `i`. */
-const isNewline = (state: State, i: number): boolean => state.input.charCodeAt(i) === NEWLINE;
+/** Whether a line break is at `index`. */
+const isNewline = (state: State, index: number): boolean =>
+  state.input.charCodeAt(index) === NEWLINE;
 
 /**
  * End of the logical line containing `pos`: the first `\n` outside a nested
@@ -796,7 +801,7 @@ const logicalLine: WikiParser<void> = Parser.make((state) => {
   state.pos = end < state.end ? end + 1 : end;
 });
 
-const isTableMarker = (c: number): boolean => c === BANG || c === PIPE;
+const isTableMarker = (code: number): boolean => code === BANG || code === PIPE;
 
 /**
  * From a line start, whole logical lines that are not one of this table's
@@ -832,7 +837,7 @@ function nestedTableEnd(state: State, at: number): number {
   const scan: TableScan = { state, open };
   seek(scan, nextTableLine(scan, at), state.end, allClosed, nextTableLine);
   // The `{|` lines still open close only at the region end.
-  Arr.forEach(open, (line) => MutableHashMap.set(ends, tableKey(state, line), state.end));
+  Array.forEach(open, (line) => MutableHashMap.set(ends, tableKey(state, line), state.end));
   return Option.getOrElse(MutableHashMap.get(ends, tableKey(state, at)), () => state.end);
 }
 
@@ -843,7 +848,7 @@ interface TableScan {
 }
 
 /** Whether every `{|` line the scan opened has closed. */
-const allClosed = ({ open }: TableScan): boolean => !Arr.isReadonlyArrayNonEmpty(open);
+const allClosed = ({ open }: TableScan): boolean => !Array.isReadonlyArrayNonEmpty(open);
 
 /** Steps over the logical line at `line` for the scan, returning where the next starts. */
 const nextTableLine = ({ state, open }: TableScan, line: number): number =>
@@ -894,11 +899,11 @@ interface CellSplit {
   readonly contentStart: number;
 }
 
-/** Whether `|`, `[[` or `-{` is at `i` (see {@link splitCellAttrs}). */
-function isAttrSplit(state: State, i: number): boolean {
-  const c = state.input.charCodeAt(i);
-  const next = state.input.charCodeAt(i + 1);
-  return c === PIPE || (c === 0x5b && next === 0x5b) || (c === 0x2d && next === 0x7b);
+/** Whether `|`, `[[` or `-{` is at `index` (see {@link splitCellAttrs}). */
+function isAttrSplit(state: State, index: number): boolean {
+  const code = state.input.charCodeAt(index);
+  const next = state.input.charCodeAt(index + 1);
+  return code === PIPE || (code === 0x5b && next === 0x5b) || (code === 0x2d && next === 0x7b);
 }
 
 function splitCellAttrs(state: State, from: number, to: number): CellSplit {
@@ -965,13 +970,13 @@ function linePieces(
 }
 
 /** Whether `||` starts at `i`. */
-const isDoublePipe = (state: State, i: number): boolean =>
-  state.input.charCodeAt(i) === PIPE && state.input.charCodeAt(i + 1) === PIPE;
+const isDoublePipe = (state: State, index: number): boolean =>
+  state.input.charCodeAt(index) === PIPE && state.input.charCodeAt(index + 1) === PIPE;
 
 /** Whether `||` or `!!` starts at `i`: a header line's cell separators. */
-const isHeaderSeparator = (state: State, i: number): boolean =>
-  isDoublePipe(state, i) ||
-  (state.input.charCodeAt(i) === BANG && state.input.charCodeAt(i + 1) === BANG);
+const isHeaderSeparator = (state: State, index: number): boolean =>
+  isDoublePipe(state, index) ||
+  (state.input.charCodeAt(index) === BANG && state.input.charCodeAt(index + 1) === BANG);
 
 /** Rewinds the cursor to `start` and fails, so the caller can try something else there. */
 function backtrackTo(state: State, start: number): Input.Fail {
@@ -990,9 +995,9 @@ const tableCaptions: WikiParser<Omit<TableCaption, "row">[]> = Parser.make((stat
   return Option.match(linePieces(state, 2, isDoublePipe), {
     onNone: () => backtrackTo(state, start),
     onSome: (pieces) =>
-      pieces.map(({ span, attrs, content }, i): Omit<TableCaption, "row"> => ({
+      pieces.map(({ span, attrs, content }, index): Omit<TableCaption, "row"> => ({
         span,
-        inline: i > 0,
+        inline: index > 0,
         attrs,
         content,
       })),
@@ -1015,11 +1020,11 @@ const tableCells: WikiParser<TableCell[]> = Parser.make((state) => {
   return Option.match(linePieces(state, 1, header ? isHeaderSeparator : isDoublePipe), {
     onNone: () => backtrackTo(state, start),
     onSome: (pieces) =>
-      pieces.map(({ span, marker, attrs, content }, i): TableCell => ({
+      pieces.map(({ span, marker, attrs, content }, index): TableCell => ({
         span,
         header,
-        inline: i > 0,
-        marker: cellMarker(header, i, marker),
+        inline: index > 0,
+        marker: cellMarker(header, index, marker),
         attrs,
         content,
       })),
@@ -1089,7 +1094,7 @@ const addTableItem: (item: TableItem) => (body: TableBodyBuilder) => void =
         (body: TableBodyBuilder) => {
           // A caption line ends the row it interrupts; its pieces
           // all precede the next row.
-          flushRow(body, Arr.getUnsafe(captions, 0).span.start);
+          flushRow(body, Array.getUnsafe(captions, 0).span.start);
           const row = body.rows.length;
           body.captions.push(...captions.map((caption) => ({ ...caption, row })));
         },
@@ -1098,7 +1103,11 @@ const addTableItem: (item: TableItem) => (body: TableBodyBuilder) => void =
         (body: TableBodyBuilder) => {
           const row = Option.isSome(body.row)
             ? body.row.value
-            : { start: Arr.getUnsafe(cells, 0).span.start, open: Option.none<string>(), cells: [] };
+            : {
+                start: Array.getUnsafe(cells, 0).span.start,
+                open: Option.none<string>(),
+                cells: [],
+              };
           body.row = Option.some(row);
           row.cells.push(...cells);
         },
@@ -1115,7 +1124,7 @@ const addTableItem: (item: TableItem) => (body: TableBodyBuilder) => void =
  */
 function tableRows(items: readonly TableItem[], closeStart: number): TableBody {
   const body: TableBodyBuilder = { captions: [], rows: [], row: Option.none() };
-  Arr.forEach(items, (item) => addTableItem(item)(body));
+  Array.forEach(items, (item) => addTableItem(item)(body));
   flushRow(body, closeStart);
   return { captions: body.captions, rows: body.rows };
 }
@@ -1290,7 +1299,7 @@ function trimmedAutoLinkBody(body: string): number {
   const trail = body.includes("(") ? AUTOLINK_TRAIL_IF_PAREN : AUTOLINK_TRAIL;
   // Scans UTF-16 units (`split("")`), the units `end` counts in.
   let end = Option.match(
-    Arr.findLastIndex(body.split(""), (unit) => !trail.includes(unit)),
+    Array.findLastIndex(body.split(""), (unit) => !trail.includes(unit)),
     { onNone: () => 0, onSome: (last) => last + 1 },
   );
   // Don't split a trailing HTML-entity-looking reference by moving its `;`
@@ -1389,8 +1398,10 @@ function closeTagParser(name: string): WikiParser<readonly [string, string]> {
   const re = new RegExp(`</${name}\\s*>`, "ig");
   const search = (input: string, from: number): Option.Option<CloseMatch> => {
     re.lastIndex = from;
-    const m = re.exec(input);
-    return m === null ? Option.none() : Option.some({ index: m.index, length: m[0].length });
+    const match = re.exec(input);
+    return match === null
+      ? Option.none()
+      : Option.some({ index: match.index, length: match[0].length });
   };
   return Parser.make((state) => {
     const found = inRegion(
@@ -1436,9 +1447,9 @@ const tag: WikiParser<Tag> = Parser.make((state) => {
   return { ...marker(), rawContent: Option.some(rawContent), closeRaw: Option.some(closeRaw) };
 });
 
-/** The lower-cased tag name (see `tagName`) starting at `i`; `""` when there is none. */
-function tagNameAt(src: string, i: number): string {
-  TAG_NAME_AT.lastIndex = i;
+/** The lower-cased tag name (see `tagName`) starting at `index`; `""` when there is none. */
+function tagNameAt(src: string, index: number): string {
+  TAG_NAME_AT.lastIndex = index;
   return (TAG_NAME_AT.exec(src)?.[0] ?? "").toLowerCase();
 }
 
@@ -1519,10 +1530,10 @@ const heading: WikiParser<Heading> = Parser.preceded(
   Parser.make((state) => {
     const start = state.pos;
     const line = restOfLine.step(state);
-    const m = line === Input.Fail ? null : HEADING_LINE.exec(line);
-    if (m === null) return state.backtrack("Verify", [], start);
+    const match = line === Input.Fail ? null : HEADING_LINE.exec(line);
+    if (match === null) return state.backtrack("Verify", [], start);
     // Every group takes part in a match, so the defaults never apply.
-    const [, left = "", titleText = "", right = "", trailing = ""] = m;
+    const [, left = "", titleText = "", right = "", trailing = ""] = match;
     const titleTextStart = start + left.length;
     // The title is parsed over its bounded region, so nested constructs
     // cannot reach past the closing equals run.
@@ -1532,7 +1543,7 @@ const heading: WikiParser<Heading> = Parser.preceded(
       titleTextStart + titleText.length,
       headingTitle,
     );
-    state.pos = start + m[0].length;
+    state.pos = start + match[0].length;
     return {
       _tag: "Heading",
       span: { start, end: state.pos },
@@ -1558,7 +1569,7 @@ const nextChar = Parser.peek(Token.any);
 
 const constructs = (cases: Readonly<Record<string, WikiParser<Node>>>): Constructs => ({
   construct: Parser.dispatch(nextChar, cases),
-  opens: asciiTable(R.keys(cases)),
+  opens: asciiTable(Record.keys(cases)),
 });
 
 /** The constructs that may open inside any fragment. */
@@ -1597,50 +1608,54 @@ export interface ParseOptions {
 /** A copy of every span in a parsed tree, moved by a fixed number of code units (see {@link ParseOptions.offset}). */
 function spanShifter(by: number): (doc: Document) => Document {
   const span = (at: Span): Span => ({ start: at.start + by, end: at.end + by });
-  const nodes = (children: readonly Node[]): Node[] => Arr.map(children, node);
+  const nodes = (children: readonly Node[]): Node[] => Array.map(children, node);
   const node: (input: Node) => Node = Match.type<Node>().pipe(
     Match.tagsExhaustive({
-      Text: (n): Node => ({ ...n, span: span(n.span) }),
-      Comment: (n): Node => ({ ...n, span: span(n.span) }),
-      HtmlEntity: (n): Node => ({ ...n, span: span(n.span) }),
-      Formatting: (n): Node => ({ ...n, span: span(n.span) }),
-      AutoLink: (n): Node => ({ ...n, span: span(n.span) }),
-      Tag: (n): Node => ({ ...n, span: span(n.span) }),
-      Heading: (n): Node => ({ ...n, span: span(n.span), title: nodes(n.title) }),
-      Template: (n): Node => ({
-        ...n,
-        span: span(n.span),
-        name: nodes(n.name),
-        params: Arr.map(n.params, (p): Param => ({
-          name: Option.map(p.name, nodes),
-          value: nodes(p.value),
+      Text: (value): Node => ({ ...value, span: span(value.span) }),
+      Comment: (value): Node => ({ ...value, span: span(value.span) }),
+      HtmlEntity: (htmlEntity): Node => ({ ...htmlEntity, span: span(htmlEntity.span) }),
+      Formatting: (value): Node => ({ ...value, span: span(value.span) }),
+      AutoLink: (value): Node => ({ ...value, span: span(value.span) }),
+      Tag: (value): Node => ({ ...value, span: span(value.span) }),
+      Heading: (value): Node => ({ ...value, span: span(value.span), title: nodes(value.title) }),
+      Template: (value): Node => ({
+        ...value,
+        span: span(value.span),
+        name: nodes(value.name),
+        params: Array.map(value.params, (part): Param => ({
+          name: Option.map(part.name, nodes),
+          value: nodes(part.value),
         })),
       }),
-      Argument: (n): Node => ({
-        ...n,
-        span: span(n.span),
-        name: nodes(n.name),
-        default: Option.map(n.default, nodes),
+      Argument: (value): Node => ({
+        ...value,
+        span: span(value.span),
+        name: nodes(value.name),
+        default: Option.map(value.default, nodes),
       }),
-      Wikilink: (n): Node => ({
-        ...n,
-        span: span(n.span),
-        target: nodes(n.target),
-        segments: Arr.map(n.segments, nodes),
+      Wikilink: (value): Node => ({
+        ...value,
+        span: span(value.span),
+        target: nodes(value.target),
+        segments: Array.map(value.segments, nodes),
       }),
-      ExternalLink: (n): Node => ({ ...n, span: span(n.span), label: Option.map(n.label, nodes) }),
-      Table: (n): Node => ({
-        ...n,
-        span: span(n.span),
-        captions: Arr.map(n.captions, (caption): TableCaption => ({
+      ExternalLink: (value): Node => ({
+        ...value,
+        span: span(value.span),
+        label: Option.map(value.label, nodes),
+      }),
+      Table: (value): Node => ({
+        ...value,
+        span: span(value.span),
+        captions: Array.map(value.captions, (caption): TableCaption => ({
           ...caption,
           span: span(caption.span),
           content: nodes(caption.content),
         })),
-        rows: Arr.map(n.rows, (row): TableRow => ({
+        rows: Array.map(value.rows, (row): TableRow => ({
           ...row,
           span: span(row.span),
-          cells: Arr.map(row.cells, (cell): TableCell => ({
+          cells: Array.map(row.cells, (cell): TableCell => ({
             ...cell,
             span: span(cell.span),
             content: nodes(cell.content),

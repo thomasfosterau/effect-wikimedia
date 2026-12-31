@@ -7,10 +7,10 @@
  * @module wikitext/redirect
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as Str from "effect/String";
+import * as Predicate from "effect/Predicate";
+import * as String from "effect/String";
 import type { Node, Wikilink } from "./ast.ts";
 import { type Fragment, stripToText } from "./query.ts";
 
@@ -40,19 +40,19 @@ function prefixPattern(aliases: readonly string[]): RegExp {
 const DEFAULT_PREFIX = prefixPattern([]);
 
 const nodesOf = (input: Fragment): readonly Node[] =>
-  P.isTagged(input, "Document") ? input.children : input;
+  Predicate.isTagged(input, "Document") ? input.children : input;
 
 // A target is a title only when it is plain text and entities; a template,
 // comment, tag or other markup in it makes the title invalid to MediaWiki.
 const isTitleNode = (node: Node): boolean =>
-  P.isTagged(node, "Text") || P.isTagged(node, "HtmlEntity");
+  Predicate.isTagged(node, "Text") || Predicate.isTagged(node, "HtmlEntity");
 
 /** The link's target as a title string; `None` when it is not one. */
 function linkTitle(link: Wikilink): Option.Option<string> {
-  if (!Arr.every(link.target, isTitleNode)) return Option.none();
+  if (!Array.every(link.target, isTitleNode)) return Option.none();
   const title = stripToText(link.target).trim().replace(/^:\s*/, "").trim();
   const page = title.split("#", 1)[0] ?? "";
-  return Str.isEmpty(page.trim()) ? Option.none() : Option.some(title);
+  return String.isEmpty(page.trim()) ? Option.none() : Option.some(title);
 }
 
 /**
@@ -76,10 +76,10 @@ export function redirectTarget(
   options?: RedirectTargetOptions,
 ): Option.Option<string> {
   const nodes = nodesOf(input);
-  const linkAt = nodes.findIndex((node) => !P.isTagged(node, "Text"));
+  const linkAt = nodes.findIndex((node) => !Predicate.isTagged(node, "Text"));
   const link = linkAt === -1 ? undefined : nodes[linkAt];
-  if (link === undefined || !P.isTagged(link, "Wikilink")) return Option.none();
+  if (link === undefined || !Predicate.isTagged(link, "Wikilink")) return Option.none();
   const aliases = options?.aliases ?? [];
-  const pattern = Arr.isReadonlyArrayNonEmpty(aliases) ? prefixPattern(aliases) : DEFAULT_PREFIX;
+  const pattern = Array.isReadonlyArrayNonEmpty(aliases) ? prefixPattern(aliases) : DEFAULT_PREFIX;
   return pattern.test(stripToText(nodes.slice(0, linkAt))) ? linkTitle(link) : Option.none();
 }

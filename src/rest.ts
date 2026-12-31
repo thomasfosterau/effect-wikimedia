@@ -287,6 +287,7 @@ export const getPageMetadata = Effect.fn("Rest.getPageMetadata")(function* (
     PageMetadataResponse,
     retry,
   );
+
   return normalisePageMetadata(response, validTitle);
 });
 
@@ -308,6 +309,7 @@ export const getRevisionMetadata = Effect.fn("Rest.getRevisionMetadata")(functio
     RevisionMetadataResponse,
     retry,
   );
+
   return normaliseRevisionMetadata(response, validId);
 });
 
