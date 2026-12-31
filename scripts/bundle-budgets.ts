@@ -56,7 +56,7 @@ const packages = [
       // `"./x/*": "./dist/x/*.js"` is an entry for each file it matches.
       const [before = "", after = ""] = pattern.split("*");
       return globSync(pattern).map((match) => ({
-        id: id.replace("*", match.slice(before.length, -after.length)),
+        id: id.replaceAll("*", match.slice(before.length, -after.length)),
         file: match,
       }));
     });
