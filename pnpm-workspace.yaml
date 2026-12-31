@@ -5,11 +5,11 @@ catalogMode: strict
 
 catalog:
   # alchemy.run.ts only. Each `@alchemy.run/*` peers on the exact `alchemy`, so they move together.
-  "@alchemy.run/cloudflare": 2.0.0-beta.87
-  "@alchemy.run/github": 2.0.0-beta.87
+  "@alchemy.run/cloudflare": 2.0.0-beta.88
+  "@alchemy.run/github": 2.0.0-beta.88
   # alchemy.run.ts's security settings.
-  "@thomasfosterau/alchemy-github": ^0.1.1
-  alchemy: 2.0.0-beta.87
+  "@thomasfosterau/alchemy-github": ^0.3.3
+  alchemy: 2.0.0-beta.88
   "@changesets/cli": ^3.0.3
   "@effect/docgen": ^4.1.4
   "@effect/language-service": ^0.87.3
@@ -19,7 +19,7 @@ catalog:
   # oxlint and tsrs versions in the `components` table of
   # node_modules/@effect/tsgo/dist/effect-tsgo.cjs, and fails `vp install`
   # on any other. Moves with `@typescript/native` and `vite-plus`.
-  "@effect/tsgo": 0.80.0
+  "@effect/tsgo": 0.81.1
   "@enfect/oxlint": 0.10.0
   "@effect/vitest": 4.2.2
   "@types/node": ^26.1.2
@@ -52,9 +52,8 @@ catalogs:
     effect: ^4.0.0
 
 overrides:
-  # One copy, at the release `@alchemy.run/github` beta.87 uses. Move it with
-  # alchemy; beta.88 uses the one alchemy-github asks for, so drop it then.
-  "@thomasfosterau/alchemy-github>@distilled.cloud/github": 1.0.0-rc.20
+  # One copy, at the release `@alchemy.run/github` uses. Move it with alchemy.
+  "@thomasfosterau/alchemy-github>@distilled.cloud/github": 1.0.0-rc.23
   # Two copies of `effect` break `Context` / `Layer` / `Schema` identity.
   effect: "catalog:"
   vite@*: "catalog:"
