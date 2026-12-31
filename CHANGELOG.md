@@ -1,5 +1,13 @@
 # @thomasfosterau/effect-wikimedia
 
+## 0.16.1
+
+### Patch Changes
+
+- 1274e3d: The dump tokenizer's regular expression is linear on any input.
+- f8a6647: Spell out the one-letter parameter names in the declarations and doc comments, so an editor shows what each argument is. Behaviour is unchanged.
+- dac9de4: Bundlers now drop the parts of the library an app doesn't use: the calls each module makes while loading are marked pure.
+
 ## 0.16.0
 
 ### Minor Changes
